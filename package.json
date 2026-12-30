@@ -1,0 +1,71 @@
+{
+  "name": "magpie-agent-plugins",
+  "version": "0.1.0",
+  "description": "Manage Agent Plugins (agent-plugins.org 1.0.0) across Antigravity and Codex from Magpie: unified source registry, cross-host version drift detection, validated atomic upgrades, and scheduled auto-updates.",
+  "type": "module",
+  "main": "./index.mjs",
+  "files": [
+    "index.mjs",
+    "src",
+    "page",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "magpie": ">=0.1.1340",
+    "bun": ">=1.2.0"
+  },
+  "scripts": {
+    "start": "bun run index.mjs",
+    "test": "bun test test/"
+  },
+  "author": "yuanv4",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yuanv4/magpie-agent-plugins.git"
+  },
+  "homepage": "https://github.com/yuanv4/magpie-agent-plugins",
+  "bugs": {
+    "url": "https://github.com/yuanv4/magpie-agent-plugins/issues"
+  },
+  "keywords": [
+    "magpie",
+    "magpie-page",
+    "magpie-plugin",
+    "agent-plugins",
+    "antigravity",
+    "codex",
+    "mcp",
+    "skills",
+    "auto-update"
+  ],
+  "magpie": {
+    "name": "Agent Plugins",
+    "summary": {
+      "en": "Unified Agent Plugins (agent-plugins.org 1.0.0) manager for Magpie: track GitHub, marketplace, and local plugin sources, detect cross-host version drift across Antigravity and Codex, and run validated atomic installs and scheduled auto-updates so bundled skills and MCP servers always stay in sync.",
+      "zh": "Magpie 的 Agent Plugins（agent-plugins.org 1.0.0）统一管理器：集中管理 GitHub、marketplace 与本地插件源，实时检测 Antigravity 与 Codex 的跨宿主版本漂移，支持校验后原子升级与定时自动更新，确保绑定在一起的 Skill 与 MCP 服务始终同版本进退。"
+    },
+    "page": {
+      "title": "Agent Plugins",
+      "titles": {
+        "zh": "Agent 插件",
+        "zh-TW": "Agent 插件",
+        "ja": "Agent プラグイン"
+      },
+      "file": "page/index.html",
+      "icon": "page/icon.svg",
+      "service": {
+        "port": 3495,
+        "option": "port"
+      }
+    },
+    "permissions": [],
+    "options": {
+      "port": 3495,
+      "checkIntervalHours": 6,
+      "defaultPolicy": "auto"
+    },
+    "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjODU4NThkIiBzdHJva2Utd2lkdGg9IjEuNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj48cGF0aCBkPSJNMTIgM0w0IDcuNXY5TDEyIDIxbDgtNC41di05TDEyIDN6Ii8+PHBhdGggZD0iTTEyIDEydjkiLz48cGF0aCBkPSJNMTIgMTJsOC00LjUiLz48cGF0aCBkPSJNMTIgMTJMNCA3LjUiLz48cGF0aCBkPSJNMTYgNS4yNWwtOCA0LjUiLz48L3N2Zz4="
+  }
+}

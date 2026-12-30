@@ -1,0 +1,143 @@
+import { describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { StateStore } from "../src/store.mjs";
+import { PluginManager } from "../src/manager.mjs";
+import { startService } from "../src/server.mjs";
+
+function makeTempDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), "magpie-ap-srv-"));
+}
+
+function rawRequest({ port, method = "GET", path: reqPath = "/", headers = {}, body = "" }) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      { host: "127.0.0.1", port, method, path: reqPath, headers },
+      (res) => {
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => {
+          resolve({
+            status: res.statusCode,
+            headers: res.headers,
+            body: Buffer.concat(chunks).toString("utf8"),
+          });
+        });
+      },
+    );
+    req.on("error", reject);
+    if (body) req.write(body);
+    req.end();
+  });
+}
+
+describe("HTTP service & security guards", () => {
+  test("enforces Host validation, page token, JSON content-type, and API workflow", async () => {
+    const dataDir = makeTempDir();
+    const store = new StateStore(dataDir);
+    const mockHost = {
+      id: "antigravity",
+      label: "Antigravity (agy)",
+      async detect() { return { id: "antigravity", label: "Antigravity (agy)", available: true }; },
+      async list() { return []; },
+      async installOrUpgrade({ pluginName, expectedVersion }) {
+        return { hostId: "antigravity", name: pluginName, version: expectedVersion, enabled: true };
+      },
+      async uninstall() { return { ok: true }; },
+    };
+    const inspectSource = async (src) => ({
+      source: { kind: "local", raw: src, localPath: dataDir, subpath: "" },
+      manifest: { name: "demo-plugin", version: "1.0.0", spec: "agent-plugins-1.0", description: "Demo" },
+      marketplace: null,
+    });
+    const stageSource = async () => ({ dir: dataDir, manifest: { name: "demo-plugin", version: "1.0.0" }, cleanup: () => {} });
+    const manager = new PluginManager({ store, hosts: [mockHost], inspectSource, stageSource });
+
+    const service = await startService({ port: 0, dataDir, manager, enableScheduler: false });
+    try {
+      // 1. Health endpoint works and carries service identity header.
+      const health = await rawRequest({ port: service.port, path: "/api/health" });
+      expect(health.status).toBe(200);
+      expect(health.headers["x-magpie-agent-plugins"]).toBe("1");
+
+      // 2. Evil Host header is blocked (DNS rebinding protection).
+      const badHost = await rawRequest({
+        port: service.port,
+        path: "/api/health",
+        headers: { Host: "evil.example:3495" },
+      });
+      expect(badHost.status).toBe(403);
+
+      // 3. Missing or wrong page token is rejected with 401.
+      const noToken = await rawRequest({ port: service.port, path: "/api/state" });
+      expect(noToken.status).toBe(401);
+
+      // 4. Non-JSON POST is rejected with 415.
+      const badCt = await rawRequest({
+        port: service.port,
+        method: "POST",
+        path: "/api/check",
+        headers: {
+          "X-Plugin-Token": service.pageToken,
+          "Content-Type": "text/plain",
+        },
+        body: "{}",
+      });
+      expect(badCt.status).toBe(415);
+
+      // 5. HTML page serves with strict CSP and embeds pageToken.
+      const page = await rawRequest({ port: service.port, path: "/?lang=zh&theme=dark" });
+      expect(page.status).toBe(200);
+      expect(page.headers["content-security-policy"]).toContain("default-src 'none'");
+      expect(page.body).toContain(service.pageToken);
+
+      // 6. Full authenticated API flow: add -> state -> patch -> delete.
+      const add = await rawRequest({
+        port: service.port,
+        method: "POST",
+        path: "/api/plugins",
+        headers: {
+          "X-Plugin-Token": service.pageToken,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ source: dataDir, hosts: ["antigravity"], policy: "auto", installNow: true }),
+      });
+      expect(add.status).toBe(201);
+
+      const state = await rawRequest({
+        port: service.port,
+        path: "/api/state",
+        headers: { "X-Plugin-Token": service.pageToken },
+      });
+      expect(state.status).toBe(200);
+      const parsed = JSON.parse(state.body);
+      expect(parsed.plugins.some((p) => p.name === "demo-plugin")).toBe(true);
+
+      const patch = await rawRequest({
+        port: service.port,
+        method: "PATCH",
+        path: "/api/plugins/demo-plugin",
+        headers: {
+          "X-Plugin-Token": service.pageToken,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ policy: "pinned" }),
+      });
+      expect(patch.status).toBe(200);
+      expect(JSON.parse(patch.body).plugin.policy).toBe("pinned");
+
+      const del = await rawRequest({
+        port: service.port,
+        method: "DELETE",
+        path: "/api/plugins/demo-plugin",
+        headers: { "X-Plugin-Token": service.pageToken },
+      });
+      expect(del.status).toBe(200);
+    } finally {
+      await service.close();
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+});
