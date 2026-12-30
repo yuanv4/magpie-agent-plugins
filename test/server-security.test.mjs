@@ -117,11 +117,14 @@ describe("HTTP service & security guards", () => {
       });
       expect(badCt.status).toBe(415);
 
-      // 5. HTML page serves with strict CSP and embeds pageToken.
+      // 5. HTML page serves with strict CSP, valid JS syntax, and embeds pageToken.
       const page = await rawRequest({ port: service.port, path: "/?lang=zh&theme=dark" });
       expect(page.status).toBe(200);
       expect(page.headers["content-security-policy"]).toContain("default-src 'none'");
       expect(page.body).toContain(service.pageToken);
+      const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(page.body);
+      expect(scriptMatch).toBeTruthy();
+      expect(() => new Function(scriptMatch[1])).not.toThrow();
 
       // 6. Full authenticated API flow: add -> state -> patch -> delete.
       const add = await rawRequest({

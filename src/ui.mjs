@@ -330,7 +330,8 @@ export function renderAppHtml({ pageToken, lang = "en", theme = "dark", tokens =
   }
 
   async function api(path, { method = "GET", body } = {}) {
-    const rel = String(path || "").replace(/^\/+/, "");
+    let rel = String(path || "");
+    while (rel.startsWith("/")) rel = rel.slice(1);
     const targetUrl = new URL(rel, location.href).href;
     const headers = { "X-Plugin-Token": CONFIG.pageToken };
     if (body !== undefined) headers["Content-Type"] = "application/json";
