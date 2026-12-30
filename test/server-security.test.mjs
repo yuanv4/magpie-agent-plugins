@@ -103,6 +103,12 @@ describe("HTTP service & security guards", () => {
       // 3. Missing or wrong page token is rejected with 401.
       const noToken = await rawRequest({ port: service.port, path: "/api/state" });
       expect(noToken.status).toBe(401);
+      const expired = await rawRequest({
+        port: service.port, path: "/api/state", headers: { Origin: "null", "X-Plugin-Token": "stale" },
+      });
+      expect(expired.status).toBe(401);
+      expect(expired.headers["access-control-allow-origin"]).toBe("null");
+      expect(JSON.parse(expired.body)).toEqual({ error: "Unauthorized: missing or invalid page token" });
 
       // 4. Non-JSON POST is rejected with 415.
       const badCt = await rawRequest({
@@ -121,10 +127,25 @@ describe("HTTP service & security guards", () => {
       const page = await rawRequest({ port: service.port, path: "/?lang=zh&theme=dark" });
       expect(page.status).toBe(200);
       expect(page.headers["content-security-policy"]).toContain("default-src 'none'");
+      expect(page.headers["content-security-policy"]).toContain(`connect-src 'self' http://127.0.0.1:${service.port} http://localhost:${service.port}`);
+      expect(page.headers["cache-control"]).toBe("no-store");
+      expect(page.headers["access-control-allow-origin"]).toBeUndefined();
       expect(page.body).toContain(service.pageToken);
       const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(page.body);
       expect(scriptMatch).toBeTruthy();
       expect(() => new Function(scriptMatch[1])).not.toThrow();
+
+      // Opaque frames may navigate to this page. Never grant them CORS read
+      // access to either the embedded state or the token, even on preflight.
+      for (const path of ["/", "/index.html"]) {
+        for (const origin of ["null", `http://127.0.0.1:${service.port}`, "https://other.invalid"]) {
+          for (const method of ["GET", "OPTIONS"]) {
+            const res = await rawRequest({ port: service.port, path, method, headers: { Origin: origin } });
+            expect(res.headers["access-control-allow-origin"]).toBeUndefined();
+            expect(res.status).toBe(origin === "https://other.invalid" ? 403 : method === "OPTIONS" ? 204 : 200);
+          }
+        }
+      }
 
       // 6. Full authenticated API flow: add -> state -> patch -> delete.
       const add = await rawRequest({

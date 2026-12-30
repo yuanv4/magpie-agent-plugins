@@ -83,6 +83,10 @@
     if (typeof raw === "string" && raw.trim()) {
       const resolved = new URL(raw.trim(), location.href);
       if (resolved.protocol === "http:" || resolved.protocol === "https:") {
+        // Relative API URLs must stay under the whole proxy mount.
+        if (!resolved.pathname.endsWith("/") && !resolved.pathname.endsWith("/index.html")) {
+          resolved.pathname += "/";
+        }
         serviceUrl = resolved.href;
       }
     }

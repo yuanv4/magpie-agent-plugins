@@ -4,7 +4,7 @@ import http from "node:http";
 import crypto from "node:crypto";
 import { StateStore } from "./store.mjs";
 import { PluginManager } from "./manager.mjs";
-import { renderAppHtml } from "./ui.mjs";
+import { renderAppHeader, renderAppBody } from "./ui.mjs";
 
 const SERVICE_HEADER = "x-magpie-agent-plugins";
 const MAX_BODY_BYTES = 64 * 1024;
@@ -102,7 +102,7 @@ function sendJson(res, status, data, extraHeaders = {}) {
   res.end(body);
 }
 
-function sendHtml(res, html, boundPort) {
+async function sendHtml(res, boundPort, options, loadSnapshot) {
   const own = `http://127.0.0.1:${boundPort} http://localhost:${boundPort}`;
   res.writeHead(200, {
     "Content-Type": "text/html; charset=utf-8",
@@ -112,7 +112,17 @@ function sendHtml(res, html, boundPort) {
       `default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self' ${own}; img-src data:; base-uri 'none'; form-action 'none'`,
     [SERVICE_HEADER]: "1",
   });
-  res.end(html);
+  res.write(renderAppHeader(options));
+  let body;
+  try {
+    const initialState = await loadSnapshot();
+    body = renderAppBody({ ...options, initialState });
+  } catch {
+    // The document has already started. Keep the authenticated state request
+    // and its in-page retry UI available if a host scan fails.
+    body = renderAppBody(options);
+  }
+  res.end(body);
 }
 
 export async function startService({
@@ -127,10 +137,18 @@ export async function startService({
   const store = injectedManager ? injectedManager.store : new StateStore(dataDir, { checkIntervalHours, defaultPolicy });
   const manager = injectedManager || new PluginManager({ store });
 
+  // Concurrent page loads share one CLI scan. A later navigation always
+  // gets a fresh snapshot, including changes made outside Magpie.
+  let pendingPageScan;
+  function loadPageSnapshot() {
+    pendingPageScan ??= manager.getSnapshot().finally(() => { pendingPageScan = null; });
+    return pendingPageScan;
+  }
+
   let boundPort = port;
   const server = http.createServer(async (req, res) => {
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : "";
-    const cors = buildCorsHeaders(origin, boundPort);
+    let cors = {};
     try {
       if (!isAllowedHost(req.headers.host, boundPort)) {
         sendJson(res, 403, { error: "Forbidden host header" });
@@ -138,13 +156,17 @@ export async function startService({
       }
 
       if (!isAllowedOrigin(origin, boundPort)) {
-        sendJson(res, 403, { error: "Forbidden origin" }, cors);
+        sendJson(res, 403, { error: "Forbidden origin" });
         return;
       }
 
       const url = new URL(req.url || "/", "http://127.0.0.1");
       const method = (req.method || "GET").toUpperCase();
       const pathname = url.pathname;
+
+      // A sandbox may navigate to the document, but must never be allowed
+      // to read its token or snapshot with a cross-origin fetch.
+      if (pathname.startsWith("/api/")) cors = buildCorsHeaders(origin, boundPort);
 
       if (method === "OPTIONS") {
         res.writeHead(204, { [SERVICE_HEADER]: "1", ...cors });
@@ -166,7 +188,7 @@ export async function startService({
             tokens[k.slice(2)] = v;
           }
         }
-        sendHtml(res, renderAppHtml({ pageToken, lang, theme, tokens }), boundPort);
+        await sendHtml(res, boundPort, { pageToken, lang, theme, tokens }, loadPageSnapshot);
         return;
       }
 

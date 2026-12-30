@@ -9,11 +9,23 @@ function escapeHtml(str) {
 }
 
 function safeJsonForScript(obj) {
-  return JSON.stringify(obj).replace(/</g, "\\u003c");
+  return JSON.stringify(obj).replace(/[<>&\u2028\u2029]/g, (c) =>
+    "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
 }
 
-export function renderAppHtml({ pageToken, lang = "en", theme = "dark", tokens = {} }) {
-  const normalizedLang = String(lang).toLowerCase().startsWith("zh") ? "zh" : "en";
+function language(lang) {
+  return String(lang).toLowerCase().startsWith("zh") ? "zh" : "en";
+}
+
+export function renderAppHtml(options) {
+  return renderAppHeader(options) + renderAppBody(options);
+}
+
+// Stream the heading before running either CLI. Magpie's bridge otherwise
+// mistakes a slow host scan for a service that isn't listening.
+export function renderAppHeader({ lang, theme = "dark", tokens = {} }) {
+  const normalizedLang = language(lang);
+  const title = normalizedLang === "zh" ? "Agent 插件" : "Agent Plugins";
   const normalizedTheme = theme === "light" ? "light" : "dark";
   const tokenCss = Object.entries(tokens)
     .filter(([k, v]) => /^[a-z0-9-]+$/i.test(k) && /^[^;{}<>]+$/.test(v))
@@ -25,7 +37,7 @@ export function renderAppHtml({ pageToken, lang = "en", theme = "dark", tokens =
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${normalizedLang === "zh" ? "Agent 插件" : "Agent Plugins"}</title>
+<title>${title}</title>
 <style>
   :root {
     color-scheme: ${normalizedTheme};
@@ -132,9 +144,38 @@ export function renderAppHtml({ pageToken, lang = "en", theme = "dark", tokens =
 <body>
   <div class="header">
     <div>
-      <h1 id="pageTitle"></h1>
-      <div class="subtitle" id="pageSub"></div>
+      <h1 id="pageTitle">${title}</h1>
+      <div class="subtitle" id="pageSub" role="status">${normalizedLang === "zh" ? "正在检测已安装的插件…" : "Looking for installed plugins…"}</div>
     </div>
+`;
+}
+
+// The document needs the card fields, not the CLI's installation paths,
+// individual skill/MCP names, or the full activity history.
+function pageState({ hosts, plugins, settings, logs, checkingAll }) {
+  return {
+    hosts: hosts.map(({ id, label, available, installedCount, error }) => ({
+      id, label, available, installedCount, error: Boolean(error),
+    })),
+    plugins: plugins.map((p) => ({
+      name: p.name, description: p.description, source: p.source, suggestedSource: p.suggestedSource,
+      builtin: p.builtin, tracked: p.tracked, policy: p.policy, busy: p.busy,
+      latestSpec: p.latestSpec, latestVersion: p.latestVersion, lastError: p.lastError,
+      drift: p.drift, uniqueVersions: p.uniqueVersions, updateAvailable: p.updateAvailable,
+      outdatedHosts: p.outdatedHosts,
+      hosts: Object.fromEntries(Object.entries(p.hosts).map(([id, entry]) => {
+        const { installed, enabled, version, skillsCount, mcpCount } = entry;
+        return [id, { installed, enabled, version, skillsCount, mcpCount }];
+      })),
+    })),
+    settings,
+    logs: logs.slice(0, 40),
+    checkingAll,
+  };
+}
+
+export function renderAppBody({ pageToken, lang, initialState }) {
+  return `
     <div class="actions">
       <label class="row" style="font-size:12px;color:var(--muted)">
         <span id="intervalLabel"></span>
@@ -156,6 +197,10 @@ export function renderAppHtml({ pageToken, lang = "en", theme = "dark", tokens =
   </div>
 
   <div class="strip" id="hostStrip"></div>
+  <div id="loadError" class="empty" role="alert" hidden>
+    <div id="loadMessage" class="err-inline"></div>
+    <button id="retryLoadBtn" style="margin-top:10px"></button>
+  </div>
   <div id="pluginList"></div>
 
   <details id="logDetails">
@@ -202,7 +247,7 @@ export function renderAppHtml({ pageToken, lang = "en", theme = "dark", tokens =
 
 <script>
 (() => {
-  const CONFIG = ${safeJsonForScript({ pageToken, lang: normalizedLang })};
+  const CONFIG = ${safeJsonForScript({ pageToken, lang: language(lang) })};
   const I18N = {
     zh: {
       title: "Agent 插件",
@@ -211,6 +256,9 @@ export function renderAppHtml({ pageToken, lang = "en", theme = "dark", tokens =
       builtin: "显示内置插件",
       checkAll: "检查更新",
       checking: "检查中…",
+      checkTimeout: "等待检查结果超时，服务可能仍在运行。请重新加载查看进度。",
+      retry: "重新加载",
+      expired: "此页面已过期。请重新加载后再试。",
       add: "+ 添加插件源",
       available: "已就绪",
       missing: "未安装 CLI",
@@ -255,6 +303,9 @@ export function renderAppHtml({ pageToken, lang = "en", theme = "dark", tokens =
       builtin: "Show built-in",
       checkAll: "Check updates",
       checking: "Checking…",
+      checkTimeout: "The check timed out and may still be running. Reload to see its progress.",
+      retry: "Reload",
+      expired: "This page has expired. Reload it and try again.",
       add: "+ Add plugin source",
       available: "Ready",
       missing: "CLI not found",
@@ -296,6 +347,15 @@ export function renderAppHtml({ pageToken, lang = "en", theme = "dark", tokens =
   const T = I18N[CONFIG.lang] || I18N.en;
 
   let currentState = null;
+  let pendingWrites = 0;
+  let activeRead = null;
+  let checkTimer = null;
+  let frameVisible = true;
+  let expired = false;
+  // Storage is unavailable in opaque frames. Carry a non-secret, one-shot
+  // guard across navigation until an authenticated request succeeds.
+  const pageUrl = new URL(location.href);
+  let canRecover = !pageUrl.searchParams.has("_mp_retry");
 
   const $ = (id) => document.getElementById(id);
   $("pageTitle").textContent = T.title;
@@ -303,6 +363,8 @@ export function renderAppHtml({ pageToken, lang = "en", theme = "dark", tokens =
   $("intervalLabel").textContent = T.interval;
   $("builtinLabel").textContent = T.builtin;
   $("checkAllBtn").textContent = T.checkAll;
+  $("retryLoadBtn").textContent = T.retry;
+  $("retryLoadBtn").addEventListener("click", () => location.reload());
   $("addBtn").textContent = T.add;
   $("logTitle").textContent = T.logs;
   $("modalTitle").textContent = T.modalTitle;
@@ -329,48 +391,92 @@ export function renderAppHtml({ pageToken, lang = "en", theme = "dark", tokens =
     toastTimer = setTimeout(() => { el.className = "toast"; }, 4200);
   }
 
-  async function api(path, { method = "GET", body } = {}) {
+  function canRefresh() {
+    return !pendingWrites && !$("addModal").classList.contains("open");
+  }
+
+  function recoverIfExpired() {
+    if (!expired || !canRecover || !canRefresh()) return;
+    canRecover = false;
+    // Replacing an identical URL with a fragment is a same-document navigation.
+    if (pageUrl.searchParams.has("_mp_retry")) return location.reload();
+    pageUrl.searchParams.set("_mp_retry", "1");
+    location.replace(pageUrl.href);
+  }
+
+  async function api(path, { method = "GET", body, signal } = {}) {
+    if (expired) throw new Error(T.expired);
     let rel = String(path || "");
     while (rel.startsWith("/")) rel = rel.slice(1);
     const targetUrl = new URL(rel, location.href).href;
     const headers = { "X-Plugin-Token": CONFIG.pageToken };
     if (body !== undefined) headers["Content-Type"] = "application/json";
-    const res = await fetch(targetUrl, {
-      method,
-      headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
-    return data;
+    const writing = method !== "GET";
+    if (writing) {
+      pendingWrites++;
+      activeRead = null; // An older host scan must not overwrite the edit.
+    }
+    try {
+      const res = await fetch(targetUrl, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: writing ? signal : AbortSignal.timeout(30000),
+      });
+      if (res.status === 401) {
+        expired = true;
+        showLoadError(T.expired);
+        throw new Error(T.expired);
+      }
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+      if (!expired) canRecover = true;
+      return data;
+    } finally {
+      if (writing) pendingWrites--;
+      recoverIfExpired();
+    }
   }
 
   function esc(s) {
     return String(s || "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   }
 
-  async function refresh() {
+  function showLoadError(message) {
+    $("loadMessage").textContent = message;
+    $("loadError").hidden = false;
+  }
+
+  function setChecking(checking) {
+    $("checkAllBtn").disabled = Boolean(checking);
+    $("checkAllBtn").textContent = checking ? T.checking : T.checkAll;
+  }
+
+  async function refresh(initialState) {
+    const read = initialState ? null : api("api/state");
+    activeRead = read;
     try {
-      currentState = await api("api/state");
-      render();
+      const next = initialState ?? await read;
+      if (activeRead !== read || expired) return;
+      render(next);
+      currentState = next;
+      $("loadError").hidden = true;
     } catch (err) {
-      showToast(err.message, "err");
-      if (!currentState) {
-        $("pluginList").innerHTML = '<div class="empty"><div class="err-inline">' + esc(err.message) + '</div><button style="margin-top:10px" id="retryLoadBtn">' + esc(T.checkAll) + '</button></div>';
-        const btn = $("retryLoadBtn");
-        if (btn) btn.addEventListener("click", refresh);
-      }
+      if (activeRead !== read) return;
+      showLoadError(err.message);
+      setChecking(currentState?.checkingAll);
+    } finally {
+      if (activeRead === read) activeRead = null;
     }
   }
 
-  function render() {
-    if (!currentState) return;
-    const { hosts, plugins, settings, logs, checkingAll } = currentState;
-
+  function render({ hosts, plugins, settings, logs, checkingAll }) {
     $("intervalSelect").value = String(settings.checkIntervalHours ?? 6);
     $("showBuiltin").checked = Boolean(settings.showBuiltin);
-    $("checkAllBtn").disabled = Boolean(checkingAll);
-    $("checkAllBtn").textContent = checkingAll ? T.checking : T.checkAll;
+    setChecking(checkingAll);
+    // A snapshot taken mid-check needs a read to release the button later.
+    clearTimeout(checkTimer);
+    if (checkingAll) checkTimer = setTimeout(onReturn, 5000);
 
     // Host summary strip
     const driftCount = plugins.filter((p) => p.drift).length;
@@ -595,6 +701,7 @@ export function renderAppHtml({ pageToken, lang = "en", theme = "dark", tokens =
 
   function closeModal() {
     $("addModal").classList.remove("open");
+    recoverIfExpired();
   }
 
   $("addBtn").addEventListener("click", () => openAddModal("", true));
@@ -643,16 +750,22 @@ export function renderAppHtml({ pageToken, lang = "en", theme = "dark", tokens =
   });
 
   $("checkAllBtn").addEventListener("click", async () => {
-    $("checkAllBtn").disabled = true;
-    $("checkAllBtn").textContent = T.checking;
+    setChecking(true);
     try {
-      await api("/api/check", { method: "POST", body: { applyAuto: true } });
+      await api("/api/check", {
+        method: "POST", body: { applyAuto: true }, signal: AbortSignal.timeout(120000),
+      });
       showToast("Check complete");
-      await refresh();
     } catch (err) {
+      setChecking(false);
+      if (err.name === "TimeoutError") {
+        showLoadError(T.checkTimeout);
+        return;
+      }
       showToast(err.message, "err");
-      await refresh();
+      if (expired) return;
     }
+    await refresh();
   });
 
   $("intervalSelect").addEventListener("change", async () => {
@@ -679,7 +792,23 @@ export function renderAppHtml({ pageToken, lang = "en", theme = "dark", tokens =
     }
   });
 
-  refresh();
+  // Magpie keeps hidden frames alive. Its parent still sends visibility
+  // messages after the bridge navigates here. A return only reads state.
+  function onReturn() {
+    if (frameVisible && !document.hidden && !activeRead && !expired && canRefresh()) refresh();
+  }
+  window.addEventListener("focus", onReturn);
+  document.addEventListener("visibilitychange", onReturn);
+  window.addEventListener("message", ({ source, data }) => {
+    if (source !== window.parent || source === window || data?.magpie !== 1) return;
+    if (data.event !== "visibility" || typeof data.data?.visible !== "boolean") return;
+    frameVisible = data.data.visible;
+    if (frameVisible) onReturn();
+  });
+
+  // An opaque Magpie frame can navigate to this document even when its
+  // separate loopback fetch is blocked. Don't gate first paint on that fetch.
+  refresh(${safeJsonForScript(initialState ? pageState(initialState) : null)});
 })();
 </script>
 </body>
