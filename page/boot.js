@@ -4,6 +4,10 @@
   const DEFAULT_PORT = 3495;
   const BRIDGE_TIMEOUT_MS = 1800;
   const NAV_STALL_MS = 4500;
+  const THEME_KEYS = [
+    "bg", "card", "pane", "fg", "fg-2", "muted", "faint", "line", "accent", "accent-soft",
+    "accent-fg", "green", "red", "amber", "font", "code",
+  ];
 
   const copy = {
     en: {
@@ -12,7 +16,7 @@
       opening: "Opening Agent Plugins…",
       openingProxy: "Opening Agent Plugins via Magpie proxy…",
       stalled: (p) => `Service on 127.0.0.1:${p} did not answer.`,
-      hint: (p) => `Check that port ${p} is free, or change "port" in plugin options and toggle the plugin off/on.`,
+      hint: (p) => `Check the plugin's port setting (${p}) and try again.`,
       retry: "Retry",
     },
     zh: {
@@ -21,7 +25,7 @@
       opening: "已就绪，正在打开 Agent 插件管理页…",
       openingProxy: "已定位 Magpie 代理地址，正在进入…",
       stalled: (p) => `未能连接到本机服务 127.0.0.1:${p}。`,
-      hint: (p) => `请确认端口 ${p} 未被其他程序占用，或在插件选项中修改 port 后重新开关插件。`,
+      hint: (p) => `请检查插件的端口设置（${p}），然后重试。`,
       retry: "重试",
     },
   };
@@ -40,6 +44,7 @@
   let port = DEFAULT_PORT;
   let serviceUrl = "";
   let tokens = null;
+  let wall = false;
 
   const titleEl = document.getElementById("title");
   const msgEl = document.getElementById("msg");
@@ -67,6 +72,7 @@
       }
       if (typeof info.dark === "boolean") dark = info.dark;
       if (info.tokens && typeof info.tokens === "object") tokens = info.tokens;
+      wall = info.wall === true;
     }
   } catch {}
 
@@ -99,33 +105,34 @@
   if (retryBtn) retryBtn.textContent = t.retry;
   setProgress(55, false);
 
-  const q = new URLSearchParams();
-  q.set("lang", lang);
-  q.set("theme", dark ? "dark" : "light");
-  if (tokens) {
-    for (const [k, v] of Object.entries(tokens)) {
-      if (typeof v === "string" && /^[a-z0-9-]+$/i.test(k) && v.length <= 80) {
-        q.set(`t_${k}`, v);
-      }
+  const url = new URL(serviceUrl || `http://127.0.0.1:${port}/`);
+  url.searchParams.set("lang", lang);
+  url.searchParams.set("theme", dark ? "dark" : "light");
+  if (wall) url.searchParams.set("wall", "1");
+  // Keep long font stacks intact. A fragment carries overflow without
+  // increasing the HTTP request target or reaching the reverse proxy.
+  const overflow = new URLSearchParams();
+  for (const key of THEME_KEYS) {
+    const value = tokens?.[key];
+    if (typeof value !== "string" || !value || value.length > 1024) continue;
+    const param = "t_" + key;
+    url.searchParams.set(param, value);
+    if (url.href.length > 1800) {
+      url.searchParams.delete(param);
+      overflow.set(param, value);
     }
   }
+  if (overflow.size) url.hash = (url.hash ? url.hash + "&" : "") + overflow;
+  const destination = url.href;
+  setMessage(serviceUrl ? t.openingProxy : t.opening, false);
 
-  let destination;
-  if (serviceUrl) {
-    const u = new URL(serviceUrl);
-    for (const [k, v] of q.entries()) u.searchParams.set(k, v);
-    destination = u.href;
-    setMessage(t.openingProxy, false);
-  } else {
-    destination = `http://127.0.0.1:${port}/?${q.toString()}`;
-    setMessage(t.opening, false);
-  }
-
+  let stallTimer;
   const navigate = () => {
+    clearTimeout(stallTimer);
     setProgress(85, false);
     if (hintEl) hintEl.hidden = true;
     if (retryBtn) retryBtn.hidden = true;
-    setTimeout(() => {
+    stallTimer = setTimeout(() => {
       setProgress(100, true);
       setMessage(t.stalled(port), true);
       if (hintEl) {

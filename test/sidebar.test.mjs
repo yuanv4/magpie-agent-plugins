@@ -13,23 +13,33 @@ function openSidebar(html, fetch, href = "http://127.0.0.1:3495/?lang=zh&theme=l
     addEventListener(type, fn) { this.listeners[type] = fn; },
   });
   for (const [, id] of html.split("<script>")[0].matchAll(/\bid="([^"]+)"/g)) {
-    const classes = new Set();
     elements.set(id, {
       ...eventTarget(),
       innerHTML: "",
       focus() {},
-      classList: {
-        add: (name) => classes.add(name),
-        remove: (name) => classes.delete(name),
-        contains: (name) => classes.has(name),
-      },
+      showModal() { this.open = true; },
+      close() { this.open = false; },
     });
   }
+  const variables = new Map();
+  const root = {
+    dataset: {},
+    toggleAttribute(name, enabled) { this[name] = enabled; },
+    style: {
+      setProperty(name, value) { variables.set(name, value); },
+      removeProperty(name) { variables.delete(name); },
+    },
+  };
   const document = {
     ...eventTarget(),
+    documentElement: root,
     hidden: false,
     getElementById: (id) => elements.get(id),
-    querySelectorAll: () => [],
+    querySelectorAll(selector) {
+      if (selector !== ".host-chk:checked") return [];
+      return [...elements.get("hostCheckboxes").innerHTML.matchAll(/value="([^"]+)" checked/g)]
+        .map(([, value]) => ({ value }));
+    },
   };
   const script = /<script>([\s\S]*?)<\/script>/.exec(html)[1];
   const window = { ...eventTarget(), parent: {} };
@@ -43,12 +53,17 @@ function openSidebar(html, fetch, href = "http://127.0.0.1:3495/?lang=zh&theme=l
       this.href = String(url);
     },
   };
-  new Function("document", "window", "location", "fetch", "setTimeout", script)(
-    document, window, location, fetch, timer,
+  new Function("document", "window", "location", "fetch", "setTimeout", "CSS", script)(
+    document, window, location, fetch, timer, { supports: () => true },
   );
   return {
     get: document.getElementById,
     location,
+    variables,
+    root,
+    theme(data, source = window.parent) {
+      window.listeners.message?.({ source, data: { magpie: 1, event: "theme", data } });
+    },
     focus() { window.listeners.focus?.(); },
     visibility(hidden) {
       document.hidden = hidden;
@@ -63,9 +78,17 @@ function openSidebar(html, fetch, href = "http://127.0.0.1:3495/?lang=zh&theme=l
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const unauthorized = () => Response.json({ error: "Unauthorized" }, { status: 401 });
 
-test("the bridge uses direct loopback or the complete window.magpie.service prefix for state requests", async () => {
+async function bridgeUrl(service, theme = { lang: "zh", dark: true }, port = 3495) {
   const boot = readFileSync(new URL("../page/boot.js", import.meta.url), "utf8");
   const run = new Function("window", "document", "location", "setTimeout", boot);
+  const location = { href: "https://magpie.invalid/pages/agent/index.html", replace(url) { this.href = url; } };
+  const magpie = { service, ready: Promise.resolve(theme), options: { get: async () => ({ port }) } };
+  run({ magpie }, { documentElement: {}, getElementById: () => null }, location, () => {});
+  await settle();
+  return new URL(location.href);
+}
+
+test("the bridge uses direct loopback or the complete window.magpie.service prefix for state requests", async () => {
   const snapshot = await makeManager().getSnapshot();
   const html = renderAppHtml({ pageToken: "test" });
   for (const [service, base] of [
@@ -73,10 +96,7 @@ test("the bridge uses direct loopback or the complete window.magpie.service pref
     ["/pages/agent/service/", "https://magpie.invalid/pages/agent/service/"],
     ["https://magpie.invalid/pages/agent/service", "https://magpie.invalid/pages/agent/service/"],
   ]) {
-    const location = { href: "https://magpie.invalid/pages/agent/index.html", replace(url) { this.href = url; } };
-    const magpie = { service, ready: Promise.resolve({ lang: "zh", dark: true }) };
-    run({ magpie }, { documentElement: {}, getElementById: () => null }, location, () => {});
-    await settle();
+    const location = await bridgeUrl(service);
     expect(location.href).toBe(base + "?lang=zh&theme=dark");
     const requests = [];
     openSidebar(html, async (url, opts) => {
@@ -86,6 +106,97 @@ test("the bridge uses direct loopback or the complete window.magpie.service pref
     await settle();
     expect(requests).toEqual([[base + "api/state", "GET", "test"]]);
   }
+});
+
+// Exact bridge key set, including the Windows font stack that exceeded 80 characters.
+const tokens = {
+  bg: "#f4f4f6", card: "#ffffff", pane: "rgb(255 255 255 / 84%)", fg: "#1c1c21", "fg-2": "#4b4b53",
+  muted: "#68686f", faint: "#6e6e76", line: "#e3e3e8", accent: "#004f88", "accent-soft": "#d4ecfe",
+  "accent-fg": "#ffffff", green: "#189a58", red: "#c13232", amber: "#b45309",
+  font: '"Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif',
+  code: '"Cascadia Mono", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", monospace',
+};
+
+test("the real boot script and HTML service preserve all bridge colours, long fonts and wallpaper", async () => {
+  const service = await startService({ port: 0, manager: makeManager(), enableScheduler: false });
+  try {
+    for (const dark of [false, true]) {
+      const theme = { dark, lang: dark ? "zh-CN" : "en-US", wall: dark, tokens: { ...tokens, unknown: "ignore" } };
+      const url = await bridgeUrl(undefined, theme, service.port);
+      expect(url.href.length).toBeLessThan(1800);
+      expect(url.searchParams.has("t_unknown")).toBe(false);
+      const response = await fetch(url, { headers: { Origin: "null" } });
+      expect(response.headers.has("access-control-allow-origin")).toBe(false);
+      const html = await response.text();
+      const root = html.match(/<html [^>]+>/)[0];
+      expect(root).toContain(dark ? 'lang="zh" data-theme="dark"' : 'lang="en" data-theme="light"');
+      expect(root.includes("data-magpie-wall")).toBe(dark);
+      for (const [key, value] of Object.entries(tokens)) {
+        expect(url.searchParams.get("t_" + key)).toBe(value);
+        expect(root.replaceAll("&quot;", '"')).toContain("--magpie-" + key + ": " + value + ";");
+      }
+      const frame = openSidebar(html);
+      expect(frame.get("pageTitle").textContent).toBe(dark ? "Agent 插件" : "Agent Plugins");
+      expect(frame.get("addBtn").textContent).toBe(dark ? "+ 添加插件源" : "+ Add plugin source");
+    }
+  } finally {
+    await service.close();
+  }
+});
+
+test("a long custom font can cross the proxy without enlarging its HTTP request or losing routing data", async () => {
+  const font = '"' + "字体".repeat(280) + '", system-ui';
+  const url = await bridgeUrl("/pages/agent/service/?mode=proxy#plugins", { tokens: { ...tokens, font } });
+  expect(url.href.split("#")[0].length).toBeLessThanOrEqual(1800);
+  expect(url.pathname).toBe("/pages/agent/service/");
+  expect(url.searchParams.get("mode")).toBe("proxy");
+  expect(url.hash.startsWith("#plugins&")).toBe(true);
+  expect(new URLSearchParams(url.hash.slice(1)).get("t_font")).toBe(font);
+  const html = renderAppHtml({ pageToken: "test", initialState: await makeManager().getSnapshot() });
+  const frame = openSidebar(html, undefined, url.href);
+  expect(frame.variables.get("--magpie-font")).toBe(font);
+});
+
+test("a parent theme update applies in place and preserves the open draft", async () => {
+  const html = renderAppHtml({ pageToken: "test", initialState: await makeManager().getSnapshot() });
+  const calls = [];
+  const frame = openSidebar(html, (url) => calls.push(url));
+  frame.get("addBtn").listeners.click();
+  frame.get("srcInput").value = "unsaved/repo";
+  const theme = { dark: false, wall: true, tokens: { ...tokens, other: "ignored" } };
+  frame.theme(theme, {});
+  expect(frame.variables.size).toBe(0);
+  frame.theme(theme);
+  expect(frame.root.dataset.theme).toBe("light");
+  expect(frame.root["data-magpie-wall"]).toBe(true);
+  expect(frame.variables.size).toBe(16);
+  for (const [key, value] of Object.entries(tokens)) {
+    expect(frame.variables.get("--magpie-" + key)).toBe(value);
+  }
+  frame.theme({ dark: true, tokens: { accent: "#ffeebb" } });
+  expect(frame.root.dataset.theme).toBe("dark");
+  expect(frame.root["data-magpie-wall"]).toBe(false);
+  expect([...frame.variables]).toEqual([["--magpie-accent", "#ffeebb"]]);
+  expect(frame.get("addModal").open).toBe(true);
+  expect(frame.get("srcInput").value).toBe("unsaved/repo");
+  expect(frame.location.reloads).toBe(0);
+  expect(calls).toEqual([]);
+});
+
+test("theme values cannot inject styles, attributes or script into the streamed document", async () => {
+  const html = renderAppHtml({
+    pageToken: '</script><script>bad()</script>-->\u2028\u2029',
+    tokens: {
+      bg: 'red; background:url(https://invalid.example/)', font: '" onload="bad()"',
+      card: '</style><script>bad()</script>', line: 'url(file:///C:/private)',
+      red: '#fff/*', bad: '#bad', code: '"等距字体", monospace',
+    },
+    initialState: await makeManager().getSnapshot(),
+  });
+  expect(html.match(/<html [^>]+>/)[0]).toContain('style="--magpie-code: &quot;等距字体&quot;, monospace;"');
+  expect(html.match(/<\/?script>/g)).toEqual(["<script>", "</script>"]);
+  expect(/<!--|-->|[\u2028\u2029]/.test(html)).toBe(false);
+  expect(openSidebar(html).get("pluginList").innerHTML).toContain("altair-mode");
 });
 
 function makeManager() {
@@ -118,11 +229,13 @@ test("the Chinese sidebar shows the discovered card even if WebView fetch never 
     const requests = [];
     const { get } = openSidebar(html, (url) => { requests.push(url); return new Promise(() => {}); });
     expect(requests).toEqual([]);
-    // The URL placeholder in the "add" dialog also contains altair-mode.
     const cards = get("pluginList").innerHTML;
     expect(cards).toContain('<div class="plugin-name">altair-mode');
     expect(cards).toContain("未纳管");
-    expect(cards.match(/v2\.4\.1 · 1 skills · 1 MCP/g)).toHaveLength(2);
+    expect(cards.match(/<div class="host-stats">/g)).toHaveLength(2);
+    expect(cards.match(/v2\.4\.1<\/code>/g)).toHaveLength(2);
+    expect(cards.match(/1 项技能/g)).toHaveLength(2);
+    expect(cards.match(/1 个 MCP/g)).toHaveLength(2);
     expect(get("intervalSelect").value).toBe("6");
     expect(get("hostStrip").innerHTML).toContain("已就绪");
     expect(cards).toContain("&lt;/script&gt;");
@@ -135,6 +248,52 @@ test("the Chinese sidebar shows the discovered card even if WebView fetch never 
   } finally {
     await service.close();
   }
+});
+
+test("the sync badge requires every selected host to have the upstream version", async () => {
+  const manager = makeManager();
+  manager.store.listTracked = () => ({
+    "altair-mode": { hosts: ["antigravity", "codex"], policy: "notify", latestVersion: "2.4.1" },
+  });
+  const snapshot = await manager.getSnapshot();
+  const cards = () => openSidebar(renderAppHtml({ pageToken: "test", initialState: snapshot }))
+    .get("pluginList").innerHTML;
+  expect(cards()).toContain("In sync");
+  delete snapshot.plugins[0].hosts.codex;
+  expect(cards()).not.toContain("In sync");
+  expect(cards()).toContain('data-host="codex">Install</button>');
+  snapshot.plugins[0].targetHosts = ["antigravity"];
+  expect(cards()).toContain("In sync");
+});
+
+test("the source editor ignores a late preview and escapes untrusted manifest content", async () => {
+  const html = renderAppHtml({ pageToken: "test", initialState: await makeManager().getSnapshot() });
+  const slow = Promise.withResolvers();
+  const calls = [];
+  const { get } = openSidebar(html, (url, options) => {
+    calls.push([options.method, new URL(url).pathname, JSON.parse(options.body).source]);
+    if (calls.length === 1) return slow.promise;
+    return Response.json({
+      name: "new", version: "1.0", description: '<img src=x onerror="bad()">', marketplace: { name: "<script>" },
+    });
+  }, "https://example.invalid/page/service/");
+  get("addBtn").listeners.click();
+  await get("savePluginBtn").listeners.click();
+  expect(get("modalError").hidden).toBe(false);
+  get("srcInput").value = "old/source";
+  const pending = get("inspectBtn").listeners.click();
+  get("srcInput").value = "new/source";
+  get("srcInput").listeners.input();
+  await get("inspectBtn").listeners.click();
+  slow.resolve(Response.json({ name: "old" }));
+  await pending;
+  expect(get("previewBox").innerHTML).toContain("<b>new</b>");
+  expect(get("previewBox").innerHTML).toContain("&lt;img src=x onerror=&quot;bad()&quot;&gt;");
+  expect(get("previewBox").innerHTML).toContain("&lt;script&gt;");
+  expect(calls).toEqual([
+    ["POST", "/page/service/api/plugins/inspect", "old/source"],
+    ["POST", "/page/service/api/plugins/inspect", "new/source"],
+  ]);
 });
 
 test("simultaneous page loads share one host scan and later visits see external changes", async () => {
@@ -247,6 +406,50 @@ test("opening during a background check reads its completion without starting an
   }
 });
 
+test("a busy sidebar defers its next read until the source dialog closes", async () => {
+  const snapshot = await makeManager().getSnapshot();
+  const html = renderAppHtml({ pageToken: "test", initialState: { ...snapshot, checkingAll: true } });
+  const calls = [];
+  const timers = [];
+  const frame = openSidebar(html, async (url, options) => {
+    calls.push([options.method, new URL(url).pathname]);
+    return Response.json(snapshot);
+  }, undefined, (fn) => timers.push(fn));
+  const { get } = frame;
+  get("addBtn").listeners.click();
+  get("srcInput").value = "draft/plugin";
+  timers.shift()();
+  frame.visible(true);
+  frame.focus();
+  expect(calls).toEqual([]);
+  expect(get("srcInput").value).toBe("draft/plugin");
+  get("addModal").listeners.cancel({ preventDefault() {} });
+  await settle();
+  expect(get("addModal").open).toBe(false);
+  expect(get("checkAllBtn").disabled).toBe(false);
+  expect(calls).toEqual([["GET", "/api/state"]]);
+});
+
+test("failed toolbar changes restore the saved interval and built-in filter", async () => {
+  const html = renderAppHtml({ pageToken: "test", initialState: await makeManager().getSnapshot() });
+  const calls = [];
+  const { get } = openSidebar(html, async (url, options) => {
+    calls.push([options.method, new URL(url).pathname, JSON.parse(options.body)]);
+    throw new Error("Settings unavailable");
+  });
+  get("intervalSelect").value = "24";
+  await get("intervalSelect").listeners.change();
+  get("showBuiltin").checked = true;
+  await get("showBuiltin").listeners.change();
+  expect(get("intervalSelect").value).toBe("6");
+  expect(get("showBuiltin").checked).toBe(false);
+  expect(get("toast").textContent).toBe("Settings unavailable");
+  expect(calls).toEqual([
+    ["PATCH", "/api/settings", { checkIntervalHours: 24 }],
+    ["PATCH", "/api/settings", { showBuiltin: true }],
+  ]);
+});
+
 test("a stalled manual check has a timeout, keeps the cards and never repeats the write", async () => {
   const html = renderAppHtml({ pageToken: "test", initialState: await makeManager().getSnapshot() });
   const calls = [];
@@ -345,7 +548,8 @@ test("401 in a modal preserves the typed draft until close and never resubmits i
   await frame.get("savePluginBtn").listeners.click();
   expect(frame.location.reloads).toBe(0);
   expect(frame.get("srcInput").value).toBe("draft/repo");
-  expect(frame.get("addModal").classList.contains("open")).toBe(true);
+  expect(frame.get("addModal").open).toBe(true);
+  expect(frame.get("modalError").textContent).toContain("expired");
   expect(frame.get("savePluginBtn").disabled).toBe(false);
   frame.get("cancelModalBtn").listeners.click();
   expect(frame.location.reloads).toBe(1);

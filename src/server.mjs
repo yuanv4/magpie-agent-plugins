@@ -4,7 +4,7 @@ import http from "node:http";
 import crypto from "node:crypto";
 import { StateStore } from "./store.mjs";
 import { PluginManager } from "./manager.mjs";
-import { renderAppHeader, renderAppBody } from "./ui.mjs";
+import { renderAppHeader, renderAppBody, THEME_KEYS } from "./ui.mjs";
 
 const SERVICE_HEADER = "x-magpie-agent-plugins";
 const MAX_BODY_BYTES = 64 * 1024;
@@ -182,13 +182,9 @@ export async function startService({
       if (method === "GET" && (pathname === "/" || pathname === "/index.html")) {
         const lang = url.searchParams.get("lang") || "en";
         const theme = url.searchParams.get("theme") || "dark";
-        const tokens = {};
-        for (const [k, v] of url.searchParams.entries()) {
-          if (k.startsWith("t_") && /^[a-z0-9-]+$/i.test(k.slice(2)) && v.length <= 80) {
-            tokens[k.slice(2)] = v;
-          }
-        }
-        await sendHtml(res, boundPort, { pageToken, lang, theme, tokens }, loadPageSnapshot);
+        const wall = url.searchParams.get("wall") === "1";
+        const tokens = Object.fromEntries(THEME_KEYS.map((key) => [key, url.searchParams.get("t_" + key)]));
+        await sendHtml(res, boundPort, { pageToken, lang, theme, wall, tokens }, loadPageSnapshot);
         return;
       }
 
