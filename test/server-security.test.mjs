@@ -70,6 +70,36 @@ describe("HTTP service & security guards", () => {
       });
       expect(badHost.status).toBe(403);
 
+      // 2b. Sandboxed iframe (Origin: null) preflight and API fetch succeed with CORS headers; evil Origin is blocked.
+      const preflight = await rawRequest({
+        port: service.port,
+        method: "OPTIONS",
+        path: "/api/state",
+        headers: {
+          Origin: "null",
+          "Access-Control-Request-Method": "GET",
+          "Access-Control-Request-Headers": "x-plugin-token",
+        },
+      });
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers["access-control-allow-origin"]).toBe("null");
+      expect(preflight.headers["access-control-allow-headers"]).toContain("x-plugin-token");
+
+      const evilOrigin = await rawRequest({
+        port: service.port,
+        path: "/api/state",
+        headers: { Origin: "https://evil.example", "X-Plugin-Token": service.pageToken },
+      });
+      expect(evilOrigin.status).toBe(403);
+
+      const sandboxState = await rawRequest({
+        port: service.port,
+        path: "/api/state",
+        headers: { Origin: "null", "X-Plugin-Token": service.pageToken },
+      });
+      expect(sandboxState.status).toBe(200);
+      expect(sandboxState.headers["access-control-allow-origin"]).toBe("null");
+
       // 3. Missing or wrong page token is rejected with 401.
       const noToken = await rawRequest({ port: service.port, path: "/api/state" });
       expect(noToken.status).toBe(401);

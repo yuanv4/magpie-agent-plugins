@@ -330,9 +330,11 @@ export function renderAppHtml({ pageToken, lang = "en", theme = "dark", tokens =
   }
 
   async function api(path, { method = "GET", body } = {}) {
+    const rel = String(path || "").replace(/^\/+/, "");
+    const targetUrl = new URL(rel, location.href).href;
     const headers = { "X-Plugin-Token": CONFIG.pageToken };
     if (body !== undefined) headers["Content-Type"] = "application/json";
-    const res = await fetch(path, {
+    const res = await fetch(targetUrl, {
       method,
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -348,10 +350,15 @@ export function renderAppHtml({ pageToken, lang = "en", theme = "dark", tokens =
 
   async function refresh() {
     try {
-      currentState = await api("/api/state");
+      currentState = await api("api/state");
       render();
     } catch (err) {
       showToast(err.message, "err");
+      if (!currentState) {
+        $("pluginList").innerHTML = '<div class="empty"><div class="err-inline">' + esc(err.message) + '</div><button style="margin-top:10px" id="retryLoadBtn">' + esc(T.checkAll) + '</button></div>';
+        const btn = $("retryLoadBtn");
+        if (btn) btn.addEventListener("click", refresh);
+      }
     }
   }
 

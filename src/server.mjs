@@ -9,10 +9,30 @@ import { renderAppHtml } from "./ui.mjs";
 const SERVICE_HEADER = "x-magpie-agent-plugins";
 const MAX_BODY_BYTES = 64 * 1024;
 
-function isLoopbackHost(hostHeader) {
+function isAllowedHost(hostHeader, boundPort) {
   if (typeof hostHeader !== "string" || !hostHeader.trim()) return false;
   const normalized = hostHeader.trim().toLowerCase();
-  return /^(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/.test(normalized);
+  return normalized === `127.0.0.1:${boundPort}` || normalized === `localhost:${boundPort}`;
+}
+
+function getOwnOrigins(boundPort) {
+  return [`http://127.0.0.1:${boundPort}`, `http://localhost:${boundPort}`];
+}
+
+function isAllowedOrigin(origin, boundPort) {
+  if (!origin) return true;
+  if (origin === "null") return true;
+  return getOwnOrigins(boundPort).includes(origin);
+}
+
+function buildCorsHeaders(origin, boundPort) {
+  const allow = origin && getOwnOrigins(boundPort).includes(origin) ? origin : "null";
+  return {
+    "Access-Control-Allow-Origin": allow,
+    "Access-Control-Allow-Headers": "content-type, x-plugin-token",
+    "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
+    "Vary": "Origin",
+  };
 }
 
 function timingSafeEquals(a, b) {
@@ -70,24 +90,26 @@ function readJsonBody(req) {
   });
 }
 
-function sendJson(res, status, data) {
+function sendJson(res, status, data, extraHeaders = {}) {
   const body = JSON.stringify(data);
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
     [SERVICE_HEADER]: "1",
+    ...extraHeaders,
   });
   res.end(body);
 }
 
-function sendHtml(res, html) {
+function sendHtml(res, html, boundPort) {
+  const own = `http://127.0.0.1:${boundPort} http://localhost:${boundPort}`;
   res.writeHead(200, {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy":
-      "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self' http://127.0.0.1:* http://localhost:*; img-src data:; base-uri 'none'; form-action 'none'",
+      `default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self' ${own}; img-src data:; base-uri 'none'; form-action 'none'`,
     [SERVICE_HEADER]: "1",
   });
   res.end(html);
@@ -105,10 +127,18 @@ export async function startService({
   const store = injectedManager ? injectedManager.store : new StateStore(dataDir, { checkIntervalHours, defaultPolicy });
   const manager = injectedManager || new PluginManager({ store });
 
+  let boundPort = port;
   const server = http.createServer(async (req, res) => {
+    const origin = typeof req.headers.origin === "string" ? req.headers.origin : "";
+    const cors = buildCorsHeaders(origin, boundPort);
     try {
-      if (!isLoopbackHost(req.headers.host)) {
+      if (!isAllowedHost(req.headers.host, boundPort)) {
         sendJson(res, 403, { error: "Forbidden host header" });
+        return;
+      }
+
+      if (!isAllowedOrigin(origin, boundPort)) {
+        sendJson(res, 403, { error: "Forbidden origin" }, cors);
         return;
       }
 
@@ -116,8 +146,14 @@ export async function startService({
       const method = (req.method || "GET").toUpperCase();
       const pathname = url.pathname;
 
+      if (method === "OPTIONS") {
+        res.writeHead(204, { [SERVICE_HEADER]: "1", ...cors });
+        res.end();
+        return;
+      }
+
       if (method === "GET" && pathname === "/api/health") {
-        sendJson(res, 200, { ok: true, service: "magpie-agent-plugins" });
+        sendJson(res, 200, { ok: true, service: "magpie-agent-plugins" }, cors);
         return;
       }
 
@@ -130,39 +166,39 @@ export async function startService({
             tokens[k.slice(2)] = v;
           }
         }
-        sendHtml(res, renderAppHtml({ pageToken, lang, theme, tokens }));
+        sendHtml(res, renderAppHtml({ pageToken, lang, theme, tokens }), boundPort);
         return;
       }
 
       if (!pathname.startsWith("/api/")) {
-        sendJson(res, 404, { error: "Not found" });
+        sendJson(res, 404, { error: "Not found" }, cors);
         return;
       }
 
       // All API calls require the per-start page token.
       const providedToken = String(req.headers["x-plugin-token"] || "");
       if (!timingSafeEquals(providedToken, pageToken)) {
-        sendJson(res, 401, { error: "Unauthorized: missing or invalid page token" });
+        sendJson(res, 401, { error: "Unauthorized: missing or invalid page token" }, cors);
         return;
       }
 
       if (method === "GET" && pathname === "/api/state") {
         const snapshot = await manager.getSnapshot();
-        sendJson(res, 200, snapshot);
+        sendJson(res, 200, snapshot, cors);
         return;
       }
 
       if (method === "POST" && pathname === "/api/plugins/inspect") {
         const body = await readJsonBody(req);
         const info = await manager.previewSource(body);
-        sendJson(res, 200, info);
+        sendJson(res, 200, info, cors);
         return;
       }
 
       if (method === "POST" && pathname === "/api/plugins") {
         const body = await readJsonBody(req);
         const out = await manager.addPlugin(body);
-        sendJson(res, 201, out);
+        sendJson(res, 201, out, cors);
         return;
       }
 
@@ -172,7 +208,7 @@ export async function startService({
           pluginName: typeof body.pluginName === "string" ? body.pluginName : "",
           applyAuto: body.applyAuto !== false,
         });
-        sendJson(res, 200, out);
+        sendJson(res, 200, out, cors);
         return;
       }
 
@@ -180,7 +216,7 @@ export async function startService({
         const body = await readJsonBody(req);
         const settings = manager.store.updateSettings(body);
         if (enableScheduler) manager.reschedule();
-        sendJson(res, 200, { settings });
+        sendJson(res, 200, { settings }, cors);
         return;
       }
 
@@ -192,14 +228,14 @@ export async function startService({
         if (!action && method === "PATCH") {
           const body = await readJsonBody(req);
           const plugin = manager.updateTracked(name, body);
-          sendJson(res, 200, { plugin });
+          sendJson(res, 200, { plugin }, cors);
           return;
         }
 
         if (!action && method === "DELETE") {
           const uninstallHosts = url.searchParams.get("uninstallHosts") === "1";
           const out = await manager.removeTracked(name, { uninstallHosts });
-          sendJson(res, 200, out);
+          sendJson(res, 200, out, cors);
           return;
         }
 
@@ -210,29 +246,29 @@ export async function startService({
             reason: action,
             force: true,
           });
-          sendJson(res, 200, out);
+          sendJson(res, 200, out, cors);
           return;
         }
 
         if (action === "uninstall" && method === "POST") {
           const body = await readJsonBody(req);
           const out = await manager.uninstallFromHost(name, body.host);
-          sendJson(res, 200, out);
+          sendJson(res, 200, out, cors);
           return;
         }
 
         if (action === "toggle" && method === "POST") {
           const body = await readJsonBody(req);
           const out = await manager.toggleHostPlugin(name, body.host, body.enabled);
-          sendJson(res, 200, out);
+          sendJson(res, 200, out, cors);
           return;
         }
       }
 
-      sendJson(res, 404, { error: "Unknown endpoint" });
+      sendJson(res, 404, { error: "Unknown endpoint" }, cors);
     } catch (err) {
       const status = Number.isInteger(err?.status) ? err.status : 500;
-      sendJson(res, status, { error: err?.message || String(err) });
+      sendJson(res, status, { error: err?.message || String(err) }, cors);
     }
   });
 
@@ -245,7 +281,7 @@ export async function startService({
   });
 
   const addr = server.address();
-  const boundPort = typeof addr === "object" && addr ? addr.port : port;
+  boundPort = typeof addr === "object" && addr ? addr.port : port;
   if (enableScheduler) {
     manager.reschedule();
   }
