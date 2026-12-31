@@ -236,8 +236,8 @@ test("the Chinese sidebar shows discovered unmanaged plugins immediately even if
     expect(foundRows).toContain("v2.4.1");
     expect(foundRows).toContain("1 项技能");
     expect(foundRows).toContain("1 个 MCP");
-    expect(get("hostsList").innerHTML).toContain("antigravity");
-    expect(get("hostsList").innerHTML).toContain("codex");
+    expect(foundRows).toContain("Antigravity");
+    expect(foundRows).toContain("Codex");
     expect(get("intervalSegs").innerHTML).toContain('data-interval="6"');
     expect(foundRows).toContain("&lt;/script&gt;");
     expect(foundRows).toContain("--&gt;\u2028\u2029");

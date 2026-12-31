@@ -218,9 +218,6 @@ export function renderAppBody({ pageToken, lang, initialState }) {
       </div>
     </div>
 
-    <div class="row-head"><span class="label" id="hostsHeadLabel"></span></div>
-    <div class="list lib-list" id="hostsList"></div>
-
     <div class="row-head">
       <span class="label" id="logTitle"></span>
       <span class="note" id="logMeta"></span>

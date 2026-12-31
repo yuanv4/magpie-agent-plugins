@@ -79,7 +79,6 @@ function mountSidebar(CONFIG, initialState) {
       defaultPolicySub: "新纳管插件默认使用的更新策略。",
       settingsBuiltinName: "显示内置插件",
       settingsBuiltinSub: "在「宿主中发现」中展示宿主自带的内置插件。",
-      hostsHead: "已检测宿主",
       logs: "活动日志",
       noLogs: "暂无记录",
       lastCheck: (t) => "上次检查 " + t,
@@ -189,7 +188,6 @@ function mountSidebar(CONFIG, initialState) {
       defaultPolicySub: "Update policy used when adding a new plugin source.",
       settingsBuiltinName: "Show built-in plugins",
       settingsBuiltinSub: "Include host-bundled plugins under In your agents.",
-      hostsHead: "Detected hosts",
       logs: "Activity log",
       noLogs: "No activity yet.",
       lastCheck: (t) => "Last checked " + t,
@@ -283,7 +281,6 @@ function mountSidebar(CONFIG, initialState) {
   $("defaultPolicySub").textContent = T.defaultPolicySub;
   $("settingsBuiltinName").textContent = T.settingsBuiltinName;
   $("settingsBuiltinSub").textContent = T.settingsBuiltinSub;
-  $("hostsHeadLabel").textContent = T.hostsHead;
   $("logTitle").textContent = T.logs;
   $("retryLoadBtn").textContent = T.retry;
   $("retryLoadBtn").addEventListener("click", () => location.reload());
@@ -739,16 +736,6 @@ function mountSidebar(CONFIG, initialState) {
     renderSegs($("defaultPolicySegs"), [
       ["auto", T.policyAuto], ["notify", T.policyNotify], ["pinned", T.policyPinned],
     ], settings.defaultPolicy || "auto", "policy");
-
-    $("hostsList").innerHTML = hosts.map((h) => {
-      const status = !h.available ? T.missing : h.error ? T.scanFailed : T.available + " · " + h.installedCount;
-      const cls = !h.available ? "lib-unchecked" : h.error ? "warn" : "ok";
-      return '<div class="row lib-row">'
-        + '<span class="lib-glyph" aria-hidden="true">' + hostIcon(h.id) + "</span>"
-        + '<div class="who"><div class="name">' + esc(h.label) + '</div><div class="sub mono">' + esc(h.id) + "</div></div>"
-        + tag(status, cls)
-        + "</div>";
-    }).join("");
 
     // Activity logs
     const recent = (logs || []).slice(0, 40);
