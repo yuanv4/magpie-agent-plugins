@@ -650,15 +650,6 @@ function mountSidebar(CONFIG, initialState) {
       + (unmanaged.length + builtins.length ? '<span class="cnt">' + (unmanaged.length + builtins.length) + "</span>" : "");
     $("tabBtnSettings").innerHTML = ICONS.settings + "<span>" + esc(T.tabSettings) + "</span>";
 
-    // Top-right compact host pills with real brand icons
-    $("headHosts").innerHTML = hosts.map((h) => {
-      const dot = !h.available ? "" : h.error ? "warn" : "ok";
-      const txt = !h.available ? T.missing : h.error ? T.scanFailed : String(h.installedCount);
-      return '<span class="host-pill' + (!h.available ? " off" : "") + '">' + hostIcon(h.id)
-        + "<b>" + esc(shortHostName(h)) + "</b>"
-        + '<span class="dot ' + dot + '"></span><span>' + esc(txt) + "</span></span>";
-    }).join("");
-
     // Checking / busy poll timer
     setChecking(checkingAll);
     clearTimeout(checkTimer);

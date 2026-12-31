@@ -81,7 +81,6 @@ export function renderAppHeader({ lang, theme = "dark", wall = false, tokens = {
         <button class="opt" id="tabBtnSettings" role="tab" aria-selected="false" data-part="settings"></button>
       </div>
     </div>
-    <div class="lib-headacts" id="headHosts"></div>
   </header>
 `;
 }
