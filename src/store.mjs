@@ -5,10 +5,12 @@ import crypto from "node:crypto";
 
 const MAX_LOGS = 100;
 
-export function defaultState({ checkIntervalHours = 6, defaultPolicy = "auto" } = {}) {
+export function defaultState({ checkIntervalHours = 6, defaultPolicy = "auto", autoUpdate = true } = {}) {
   return {
     schemaVersion: 1,
+    lastCheckAt: null,
     settings: {
+      autoUpdate,
       checkIntervalHours,
       defaultPolicy,
       showBuiltin: false,
@@ -34,6 +36,7 @@ export class StateStore {
       if (!raw || typeof raw !== "object") return base;
       return {
         schemaVersion: 1,
+        lastCheckAt: typeof raw.lastCheckAt === "string" ? raw.lastCheckAt : null,
         settings: {
           ...base.settings,
           ...(raw.settings && typeof raw.settings === "object" ? raw.settings : {}),
@@ -81,12 +84,25 @@ export class StateStore {
       }
       next.defaultPolicy = patch.defaultPolicy;
     }
+    if (patch.autoUpdate !== undefined) {
+      next.autoUpdate = Boolean(patch.autoUpdate);
+    }
     if (patch.showBuiltin !== undefined) {
       next.showBuiltin = Boolean(patch.showBuiltin);
     }
     this.state.settings = next;
     this.save();
     return { ...next };
+  }
+
+  getLastCheckAt() {
+    return this.state.lastCheckAt || null;
+  }
+
+  setLastCheckAt(iso = new Date().toISOString()) {
+    this.state.lastCheckAt = iso;
+    this.save();
+    return this.state.lastCheckAt;
   }
 
   listTracked() {

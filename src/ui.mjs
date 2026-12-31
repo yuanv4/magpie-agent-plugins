@@ -61,18 +61,24 @@ export function renderAppHeader({ lang, theme = "dark", wall = false, tokens = {
 <style>${styles}</style>
 </head>
 <body>
-<main>
-  <header class="header">
-    <div class="heading">
+<main id="view-library">
+  <header class="lib-head">
+    <div class="lib-head-left">
       <h1 id="pageTitle">${title}</h1>
-      <p id="pageSub" role="status">${normalizedLang === "zh" ? "正在检测已安装的插件…" : "Looking for installed plugins…"}</p>
+      <div class="segs lib-parts" id="partTabs" role="tablist" aria-label="${title}">
+        <button class="opt on" id="tabBtnLibrary" role="tab" aria-selected="true" data-part="library"></button>
+        <button class="opt" id="tabBtnFound" role="tab" aria-selected="false" data-part="found"></button>
+        <button class="opt" id="tabBtnSettings" role="tab" aria-selected="false" data-part="settings"></button>
+      </div>
     </div>
+    <div class="lib-headacts" id="headHosts"></div>
+  </header>
 `;
 }
 
-// The document needs the card fields, not the CLI's installation paths,
+// The document needs the list fields, not the CLI's installation paths,
 // individual skill/MCP names, or the full activity history.
-function pageState({ hosts, plugins, settings, logs, checkingAll }) {
+function pageState({ hosts, plugins, settings, logs, lastCheckAt, checkDue, checkingAll }) {
   return {
     hosts: hosts.map(({ id, label, available, installedCount, error }) => ({
       id, label, available, installedCount, error: Boolean(error),
@@ -81,6 +87,7 @@ function pageState({ hosts, plugins, settings, logs, checkingAll }) {
       name: p.name, description: p.description, source: p.source, suggestedSource: p.suggestedSource,
       builtin: p.builtin, tracked: p.tracked, policy: p.policy, busy: p.busy,
       latestSpec: p.latestSpec, latestVersion: p.latestVersion, lastError: p.lastError,
+      lastCheckedAt: p.lastCheckedAt || null, check: p.check || null,
       drift: p.drift, uniqueVersions: p.uniqueVersions, updateAvailable: p.updateAvailable,
       targetHosts: p.targetHosts, outdatedHosts: p.outdatedHosts,
       hosts: Object.fromEntries(Object.entries(p.hosts).map(([id, entry]) => {
@@ -90,92 +97,156 @@ function pageState({ hosts, plugins, settings, logs, checkingAll }) {
     })),
     settings,
     logs: logs.slice(0, 40),
-    checkingAll,
+    lastCheckAt: lastCheckAt || null,
+    checkDue: Boolean(checkDue),
+    checkingAll: Boolean(checkingAll),
   };
 }
 
 export function renderAppBody({ pageToken, lang, initialState }) {
   const config = { pageToken, lang: language(lang), themeKeys: THEME_KEYS };
   return `
-    <div class="toolbar">
-      <div class="preferences">
-        <label class="inline"><span id="intervalLabel"></span>
-          <select id="intervalSelect">
-            <option id="intervalOff" value="0">Off</option>
-            <option value="1">1h</option>
-            <option value="6">6h</option>
-            <option value="12">12h</option>
-            <option value="24">24h</option>
-          </select>
-        </label>
-        <label class="inline">
-          <span id="builtinLabel"></span>
-          <input type="checkbox" role="switch" id="showBuiltin">
-        </label>
+  <div id="loadError" class="lib-problems" role="alert" hidden>
+    <div class="lib-problems-head">
+      <span class="lib-problems-dot" aria-hidden="true"></span>
+      <b id="loadMessage"></b>
+      <button class="action" id="retryLoadBtn"></button>
+    </div>
+  </div>
+
+  <section id="tabLibrary" class="lib-body" role="tabpanel" aria-labelledby="tabBtnLibrary">
+    <p id="pageIntro" class="lib-intro"></p>
+    <div id="newFoundBanner" hidden></div>
+    <div class="list lib-card lib-install lib-plfind" id="sourceFinder">
+      <div class="lib-find">
+        <span class="lib-mini" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.8"/><path d="m10.8 10.8 3 3"/></svg></span>
+        <input type="text" id="srcInput" autocomplete="off" spellcheck="false">
+        <button class="action" id="inspectBtn"></button>
       </div>
-      <div class="buttons">
-        <button class="action" id="checkAllBtn"></button>
-        <button class="primary" id="addBtn"></button>
+      <div class="lib-err" id="finderError" role="alert" hidden></div>
+      <div class="lib-probe" id="probeBox" hidden>
+        <div class="lib-picks" id="probePick"></div>
+        <div class="lib-probefoot">
+          <span class="note" id="probeForLabel"></span>
+          <div class="lib-agents" id="probeHostChips" role="group"></div>
+          <select class="lib-policy-pick" id="probePolicySelect"></select>
+          <label class="lib-inline-chk"><input type="checkbox" id="probeInstallNow" checked><span id="probeInstallLabel"></span></label>
+          <span class="grow"></span>
+          <button id="cancelProbeBtn"></button>
+          <button class="primary" id="savePluginBtn"></button>
+        </div>
       </div>
     </div>
-  </header>
 
-  <div class="strip" id="hostStrip"></div>
-  <div id="loadError" class="alert" role="alert" hidden>
-    <span id="loadMessage"></span>
-    <button class="action" id="retryLoadBtn"></button>
-  </div>
-  <div id="pluginList"></div>
+    <div class="row-head lib-skillshead" id="libraryHead">
+      <span class="label" id="libraryHeadLabel"></span>
+      <input type="search" class="lib-skillq" id="pluginSearch" hidden>
+      <span class="grow"></span>
+      <button class="action lib-updall" id="updateStaleBtn" hidden></button>
+      <button class="lib-updall lib-check" id="checkAllBtn"></button>
+      <button class="action lib-updall" id="updateAllBtn" hidden></button>
+    </div>
+    <div id="pluginList"></div>
+    <div id="inlineFoundWrap" hidden>
+      <div class="row-head lib-foundhead">
+        <span class="label" id="inlineFoundLabel"></span>
+        <span class="note" id="inlineFoundNote"></span>
+      </div>
+      <div id="inlineFoundList"></div>
+    </div>
+  </section>
 
-  <details id="logDetails">
-    <summary><span id="logTitle"></span><span id="logCount"></span></summary>
+  <section id="tabFound" class="lib-body" role="tabpanel" aria-labelledby="tabBtnFound" hidden>
+    <div class="row-head lib-foundhead">
+      <span class="note" id="foundNote"></span>
+      <span class="grow"></span>
+      <label class="lib-toggle-inline"><span id="builtinLabel"></span><input type="checkbox" role="switch" class="lib-switch-in" id="showBuiltin"></label>
+    </div>
+    <div id="foundList"></div>
+    <div id="builtinSection" hidden>
+      <div class="row-head lib-foundhead">
+        <span class="label" id="builtinHeadLabel"></span>
+        <span class="note" id="builtinHeadNote"></span>
+      </div>
+      <div id="builtinList"></div>
+    </div>
+  </section>
+
+  <section id="tabSettings" class="lib-body" role="tabpanel" aria-labelledby="tabBtnSettings" hidden>
+    <div class="row-head"><span class="label" id="settingsHeadLabel"></span></div>
+    <div class="list lib-list" id="settingsList">
+      <div class="row lib-row lib-pref">
+        <span class="lib-glyph" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8.5m0 0-3-3m3 3 3-3M3 13.5h10"/></svg></span>
+        <div class="who">
+          <div class="name" id="autoUpdateName"></div>
+          <div class="sub wraps" id="autoUpdateSub"></div>
+        </div>
+        <input type="checkbox" role="switch" class="lib-switch-in" id="autoUpdateToggle">
+      </div>
+      <div class="row lib-row lib-pref">
+        <span class="lib-glyph" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.8V8l2.2 1.5"/></svg></span>
+        <div class="who">
+          <div class="name" id="intervalName"></div>
+          <div class="sub wraps" id="intervalSub"></div>
+        </div>
+        <div class="segs" id="intervalSegs" role="radiogroup"></div>
+      </div>
+      <div class="row lib-row lib-pref">
+        <span class="lib-glyph" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.2 13 4.5v3.3c0 3.2-2.1 5.4-5 6.2-2.9-.8-5-3-5-6.2V4.5l5-2.3Z"/></svg></span>
+        <div class="who">
+          <div class="name" id="defaultPolicyName"></div>
+          <div class="sub wraps" id="defaultPolicySub"></div>
+        </div>
+        <div class="segs" id="defaultPolicySegs" role="radiogroup"></div>
+      </div>
+      <div class="row lib-row lib-pref">
+        <span class="lib-glyph" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3" width="11" height="10" rx="2"/><path d="M5.5 6.5h5M5.5 9.5h3.5"/></svg></span>
+        <div class="who">
+          <div class="name" id="settingsBuiltinName"></div>
+          <div class="sub wraps" id="settingsBuiltinSub"></div>
+        </div>
+        <input type="checkbox" role="switch" class="lib-switch-in" id="settingsBuiltinToggle">
+      </div>
+    </div>
+
+    <div class="row-head"><span class="label" id="hostsHeadLabel"></span></div>
+    <div class="list lib-list" id="hostsList"></div>
+
+    <div class="row-head">
+      <span class="label" id="logTitle"></span>
+      <span class="note" id="logMeta"></span>
+      <span class="grow"></span>
+      <span class="note" id="logCount"></span>
+    </div>
     <div class="list log-list" id="logList"></div>
-  </details>
+  </section>
 </main>
 
-<dialog id="addModal" aria-labelledby="modalTitle">
+<dialog id="detailModal" aria-labelledby="detailTitle">
   <div class="modal">
-    <header>
-      <h2 id="modalTitle"></h2>
-      <button class="close" id="closeModalBtn">×</button>
+    <header class="ehead">
+      <span class="lib-glyph" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5.2 8 2.3l5.5 2.9v5.6L8 13.7l-5.5-2.9V5.2Z"/><path d="M2.5 5.2 8 8.1l5.5-2.9M8 8.1v5.6"/></svg></span>
+      <b id="detailTitle"></b>
+      <span id="detailBadges" class="detail-badges"></span>
+      <button class="close" id="closeDetailBtn">×</button>
     </header>
-    <fieldset class="editor" id="sourceEditor">
-      <label for="srcInput" id="srcLabel"></label>
-      <div class="source-field">
-        <div class="inline">
-          <input type="text" id="srcInput" placeholder="owner/repo" autocomplete="off" spellcheck="false" aria-describedby="sourceHint">
-          <button class="action" id="inspectBtn"></button>
-        </div>
-        <p class="hint" id="sourceHint"></p>
-        <div class="preview" id="previewBox" role="status" hidden></div>
-      </div>
-      <span id="hostsLabel"></span>
-      <div class="inline" id="hostCheckboxes" role="group" aria-labelledby="hostsLabel"></div>
-      <label for="policySelect" id="policyLabel"></label>
-      <select id="policySelect"></select>
-      <label class="inline install-now">
-        <input type="checkbox" id="installNowCheck" checked>
-        <span id="installNowLabel"></span>
-      </label>
-      <div class="alert" role="alert" id="modalError" hidden></div>
-    </fieldset>
-    <footer>
-      <button class="action" id="cancelModalBtn"></button>
-      <button class="primary" id="savePluginBtn"></button>
-    </footer>
+    <div class="ebody" id="detailBody"></div>
+    <footer class="bar" id="detailFooter"></footer>
   </div>
 </dialog>
 
 <dialog id="confirmModal" aria-labelledby="confirmTitle" aria-describedby="confirmText">
   <div class="modal">
-    <header><h2 id="confirmTitle"></h2></header>
-    <p id="confirmText"></p>
-    <footer>
+    <header class="ehead"><b id="confirmTitle"></b></header>
+    <p id="confirmText" class="lib-confirm"></p>
+    <footer class="bar">
+      <span class="grow"></span>
       <button class="action" id="cancelConfirmBtn"></button>
       <button class="destructive" id="confirmBtn"></button>
     </footer>
   </div>
 </dialog>
+
 <div id="toast" role="status"></div>
 
 <script>

@@ -213,6 +213,15 @@ export async function startService({
         return;
       }
 
+      if (method === "POST" && pathname === "/api/plugins/update-all") {
+        const body = await readJsonBody(req);
+        const out = await manager.updateAllPlugins({
+          names: Array.isArray(body.names) ? body.names : undefined,
+        });
+        sendJson(res, 200, out, cors);
+        return;
+      }
+
       if (method === "POST" && pathname === "/api/plugins") {
         const body = await readJsonBody(req);
         const out = await manager.addPlugin(body);
@@ -242,6 +251,12 @@ export async function startService({
       if (pluginMatch) {
         const name = decodeURIComponent(pluginMatch[1]);
         const action = pluginMatch[2] || "";
+
+        if (!action && method === "GET") {
+          const out = await manager.getPluginDetail(name);
+          sendJson(res, 200, out, cors);
+          return;
+        }
 
         if (!action && method === "PATCH") {
           const body = await readJsonBody(req);

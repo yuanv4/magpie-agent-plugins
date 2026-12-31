@@ -182,6 +182,27 @@ describe("HTTP service & security guards", () => {
       expect(patch.status).toBe(200);
       expect(JSON.parse(patch.body).plugin.policy).toBe("pinned");
 
+      const detail = await rawRequest({
+        port: service.port,
+        path: "/api/plugins/demo-plugin",
+        headers: { "X-Plugin-Token": service.pageToken },
+      });
+      expect(detail.status).toBe(200);
+      expect(JSON.parse(detail.body).plugin.name).toBe("demo-plugin");
+
+      const batchUpdate = await rawRequest({
+        port: service.port,
+        method: "POST",
+        path: "/api/plugins/update-all",
+        headers: {
+          "X-Plugin-Token": service.pageToken,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ names: ["demo-plugin"] }),
+      });
+      expect(batchUpdate.status).toBe(200);
+      expect(JSON.parse(batchUpdate.body).updated).toEqual(["demo-plugin"]);
+
       const del = await rawRequest({
         port: service.port,
         method: "DELETE",

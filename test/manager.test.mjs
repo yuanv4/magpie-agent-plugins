@@ -126,6 +126,33 @@ describe("PluginManager", () => {
       const afterManual = await mgr.getSnapshot();
       expect(afterManual.plugins[0].hosts.antigravity.version).toBe("2.5.0");
       expect(afterManual.plugins[0].hosts.codex.version).toBe("2.5.0");
+
+      // 5. Check-only mode (Magpie 1:1 flow) reports update without mutating, then batch updateAllPlugins applies it.
+      mgr.updateTracked("altair-mode", { policy: "auto" });
+      upstreamVersion = "2.6.0";
+      const checkOnly = await mgr.checkUpdates({ applyAuto: false });
+      expect(checkOnly.results[0].outdatedHosts).toEqual(["antigravity", "codex"]);
+      expect(checkOnly.results[0].autoUpgraded).toBeNull();
+
+      const pendingSnap = await mgr.getSnapshot();
+      expect(pendingSnap.lastCheckAt).toBeTruthy();
+      expect(pendingSnap.checkDue).toBe(false);
+      expect(pendingSnap.plugins[0].check?.status).toBe("update");
+      expect(pendingSnap.plugins[0].check?.version).toBe("2.6.0");
+
+      // Respect global autoUpdate=false even when plugin policy is auto.
+      store.updateSettings({ autoUpdate: false });
+      const checkMuted = await mgr.checkUpdates({ applyAuto: true });
+      expect(checkMuted.results[0].autoUpgraded).toBeNull();
+
+      const batch = await mgr.updateAllPlugins({ names: ["altair-mode"] });
+      expect(batch.ok).toBe(true);
+      expect(batch.updated).toEqual(["altair-mode"]);
+
+      const detail = await mgr.getPluginDetail("altair-mode");
+      expect(detail.plugin.hosts.antigravity.version).toBe("2.6.0");
+      expect(detail.plugin.hosts.antigravity.skills).toEqual(["altair-mode"]);
+      expect(detail.plugin.hosts.antigravity.mcpServers).toEqual(["ue427"]);
     } finally {
       fs.rmSync(dataDir, { recursive: true, force: true });
     }

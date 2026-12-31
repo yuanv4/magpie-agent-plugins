@@ -16,7 +16,16 @@ function openSidebar(html, fetch, href = "http://127.0.0.1:3495/?lang=zh&theme=l
     elements.set(id, {
       ...eventTarget(),
       innerHTML: "",
+      value: "",
+      checked: false,
+      disabled: false,
+      hidden: false,
+      className: "",
+      textContent: "",
+      attributes: {},
+      setAttribute(k, v) { this.attributes[k] = String(v); },
       focus() {},
+      remove() {},
       showModal() { this.open = true; },
       close() { this.open = false; },
     });
@@ -35,11 +44,6 @@ function openSidebar(html, fetch, href = "http://127.0.0.1:3495/?lang=zh&theme=l
     documentElement: root,
     hidden: false,
     getElementById: (id) => elements.get(id),
-    querySelectorAll(selector) {
-      if (selector !== ".host-chk:checked") return [];
-      return [...elements.get("hostCheckboxes").innerHTML.matchAll(/value="([^"]+)" checked/g)]
-        .map(([, value]) => ({ value }));
-    },
   };
   const script = /<script>([\s\S]*?)<\/script>/.exec(html)[1];
   const window = { ...eventTarget(), parent: {} };
@@ -48,7 +52,6 @@ function openSidebar(html, fetch, href = "http://127.0.0.1:3495/?lang=zh&theme=l
     reloads: 0,
     reload() { this.reloads++; },
     replace(url) {
-      // A fragment-only navigation doesn't fetch a new document.
       if (!this.href.includes("#") || this.href.split("#")[0] !== String(url).split("#")[0]) this.reloads++;
       this.href = String(url);
     },
@@ -137,7 +140,7 @@ test("the real boot script and HTML service preserve all bridge colours, long fo
       }
       const frame = openSidebar(html);
       expect(frame.get("pageTitle").textContent).toBe(dark ? "Agent 插件" : "Agent Plugins");
-      expect(frame.get("addBtn").textContent).toBe(dark ? "+ 添加插件源" : "+ Add plugin source");
+      expect(frame.get("inspectBtn").textContent).toBe(dark ? "查找插件" : "Find plugin");
     }
   } finally {
     await service.close();
@@ -157,11 +160,10 @@ test("a long custom font can cross the proxy without enlarging its HTTP request 
   expect(frame.variables.get("--magpie-font")).toBe(font);
 });
 
-test("a parent theme update applies in place and preserves the open draft", async () => {
+test("a parent theme update applies in place and preserves the inline source finder draft", async () => {
   const html = renderAppHtml({ pageToken: "test", initialState: await makeManager().getSnapshot() });
   const calls = [];
   const frame = openSidebar(html, (url) => calls.push(url));
-  frame.get("addBtn").listeners.click();
   frame.get("srcInput").value = "unsaved/repo";
   const theme = { dark: false, wall: true, tokens: { ...tokens, other: "ignored" } };
   frame.theme(theme, {});
@@ -177,7 +179,6 @@ test("a parent theme update applies in place and preserves the open draft", asyn
   expect(frame.root.dataset.theme).toBe("dark");
   expect(frame.root["data-magpie-wall"]).toBe(false);
   expect([...frame.variables]).toEqual([["--magpie-accent", "#ffeebb"]]);
-  expect(frame.get("addModal").open).toBe(true);
   expect(frame.get("srcInput").value).toBe("unsaved/repo");
   expect(frame.location.reloads).toBe(0);
   expect(calls).toEqual([]);
@@ -196,13 +197,13 @@ test("theme values cannot inject styles, attributes or script into the streamed 
   expect(html.match(/<html [^>]+>/)[0]).toContain('style="--magpie-code: &quot;等距字体&quot;, monospace;"');
   expect(html.match(/<\/?script>/g)).toEqual(["<script>", "</script>"]);
   expect(/<!--|-->|[\u2028\u2029]/.test(html)).toBe(false);
-  expect(openSidebar(html).get("pluginList").innerHTML).toContain("altair-mode");
+  expect(openSidebar(html).get("inlineFoundList").innerHTML).toContain("altair-mode");
 });
 
 function makeManager() {
   const store = {
     listTracked: () => ({}),
-    getSettings: () => ({ checkIntervalHours: 6, showBuiltin: false, defaultPolicy: "auto" }),
+    getSettings: () => ({ autoUpdate: true, checkIntervalHours: 6, showBuiltin: false, defaultPolicy: "auto" }),
     getLogs: () => [],
   };
   const hosts = ["antigravity", "codex"].map((id) => ({
@@ -219,7 +220,7 @@ function makeManager() {
   return new PluginManager({ hosts, store });
 }
 
-test("the Chinese sidebar shows the discovered card even if WebView fetch never settles", async () => {
+test("the Chinese sidebar shows discovered unmanaged plugins immediately even if WebView fetch never settles", async () => {
   const service = await startService({ port: 0, manager: makeManager(), enableScheduler: false });
   try {
     const res = await fetch(`http://127.0.0.1:${service.port}/?lang=zh&theme=light`, { headers: { Origin: "null" } });
@@ -229,17 +230,17 @@ test("the Chinese sidebar shows the discovered card even if WebView fetch never 
     const requests = [];
     const { get } = openSidebar(html, (url) => { requests.push(url); return new Promise(() => {}); });
     expect(requests).toEqual([]);
-    const cards = get("pluginList").innerHTML;
-    expect(cards).toContain('<div class="plugin-name">altair-mode');
-    expect(cards).toContain("未纳管");
-    expect(cards.match(/<div class="host-stats">/g)).toHaveLength(2);
-    expect(cards.match(/v2\.4\.1<\/code>/g)).toHaveLength(2);
-    expect(cards.match(/1 项技能/g)).toHaveLength(2);
-    expect(cards.match(/1 个 MCP/g)).toHaveLength(2);
-    expect(get("intervalSelect").value).toBe("6");
-    expect(get("hostStrip").innerHTML).toContain("已就绪");
-    expect(cards).toContain("&lt;/script&gt;");
-    expect(cards).toContain("--&gt;\u2028\u2029");
+    const foundRows = get("inlineFoundList").innerHTML;
+    expect(foundRows).toContain('data-name="altair-mode"');
+    expect(foundRows).toContain("未纳管");
+    expect(foundRows).toContain("v2.4.1");
+    expect(foundRows).toContain("1 项技能");
+    expect(foundRows).toContain("1 个 MCP");
+    expect(get("headHosts").innerHTML).toContain("Antigravity");
+    expect(get("headHosts").innerHTML).toContain("Codex");
+    expect(get("intervalSegs").innerHTML).toContain('data-interval="6"');
+    expect(foundRows).toContain("&lt;/script&gt;");
+    expect(foundRows).toContain("--&gt;\u2028\u2029");
     expect(/<!--|-->|[\u2028\u2029]/.test(html)).toBe(false);
     expect(html.match(/<\/?script>/g)).toEqual(["<script>", "</script>"]);
     expect(html).not.toContain("private-install-path");
@@ -250,23 +251,23 @@ test("the Chinese sidebar shows the discovered card even if WebView fetch never 
   }
 });
 
-test("the sync badge requires every selected host to have the upstream version", async () => {
+test("the sync tag requires every selected host to have the upstream version and renders host toggle chips", async () => {
   const manager = makeManager();
   manager.store.listTracked = () => ({
     "altair-mode": { hosts: ["antigravity", "codex"], policy: "notify", latestVersion: "2.4.1" },
   });
   const snapshot = await manager.getSnapshot();
-  const cards = () => openSidebar(renderAppHtml({ pageToken: "test", initialState: snapshot }))
+  const rows = () => openSidebar(renderAppHtml({ pageToken: "test", initialState: snapshot }))
     .get("pluginList").innerHTML;
-  expect(cards()).toContain("In sync");
+  expect(rows()).toContain("In sync");
   delete snapshot.plugins[0].hosts.codex;
-  expect(cards()).not.toContain("In sync");
-  expect(cards()).toContain('data-host="codex">Install</button>');
+  expect(rows()).not.toContain("In sync");
+  expect(rows()).toContain('data-host="codex" title="Give it to Codex" aria-pressed="false"');
   snapshot.plugins[0].targetHosts = ["antigravity"];
-  expect(cards()).toContain("In sync");
+  expect(rows()).toContain("In sync");
 });
 
-test("the source editor ignores a late preview and escapes untrusted manifest content", async () => {
+test("the inline source finder ignores a late preview and escapes untrusted manifest content", async () => {
   const html = renderAppHtml({ pageToken: "test", initialState: await makeManager().getSnapshot() });
   const slow = Promise.withResolvers();
   const calls = [];
@@ -277,9 +278,8 @@ test("the source editor ignores a late preview and escapes untrusted manifest co
       name: "new", version: "1.0", description: '<img src=x onerror="bad()">', marketplace: { name: "<script>" },
     });
   }, "https://example.invalid/page/service/");
-  get("addBtn").listeners.click();
-  await get("savePluginBtn").listeners.click();
-  expect(get("modalError").hidden).toBe(false);
+  await get("inspectBtn").listeners.click();
+  expect(get("finderError").hidden).toBe(false);
   get("srcInput").value = "old/source";
   const pending = get("inspectBtn").listeners.click();
   get("srcInput").value = "new/source";
@@ -287,9 +287,10 @@ test("the source editor ignores a late preview and escapes untrusted manifest co
   await get("inspectBtn").listeners.click();
   slow.resolve(Response.json({ name: "old" }));
   await pending;
-  expect(get("previewBox").innerHTML).toContain("<b>new</b>");
-  expect(get("previewBox").innerHTML).toContain("&lt;img src=x onerror=&quot;bad()&quot;&gt;");
-  expect(get("previewBox").innerHTML).toContain("&lt;script&gt;");
+  expect(get("probeBox").hidden).toBe(false);
+  expect(get("probePick").innerHTML).toContain("<span>new</span>");
+  expect(get("probePick").innerHTML).toContain("&lt;img src=x onerror=&quot;bad()&quot;&gt;");
+  expect(get("probePick").innerHTML).toContain("&lt;script&gt;");
   expect(calls).toEqual([
     ["POST", "/page/service/api/plugins/inspect", "old/source"],
     ["POST", "/page/service/api/plugins/inspect", "new/source"],
@@ -308,18 +309,17 @@ test("simultaneous page loads share one host scan and later visits see external 
   const service = await startService({ port: 0, manager, enableScheduler: false });
   const base = `http://127.0.0.1:${service.port}/`;
   try {
-    // Both documents must start streaming before either CLI finishes.
     const signal = AbortSignal.timeout(2000);
     const responses = await Promise.all([fetch(base, { signal }), fetch(base + "index.html?lang=zh", { signal })]);
     expect(scans).toBe(1);
     scan.resolve(snapshot);
     for (const response of responses) {
       const { get } = openSidebar(await response.text());
-      expect(get("pluginList").innerHTML).toContain('<div class="plugin-name">altair-mode');
+      expect(get("inlineFoundList").innerHTML).toContain('data-name="altair-mode"');
     }
     const { get } = openSidebar(await (await fetch(base)).text());
     expect(scans).toBe(2);
-    expect(get("pluginList").innerHTML).toContain("No third-party Agent Plugins found");
+    expect(get("pluginList").innerHTML).toContain("No plugins in the library yet");
   } finally {
     scan.resolve(snapshot);
     await service.close();
@@ -340,7 +340,7 @@ test("a failed first scan falls back to the authenticated state API under the pr
     }, "https://example.invalid/magpie/service/?lang=en");
     await settle();
     expect(requests).toEqual([["https://example.invalid/magpie/service/api/state", true]]);
-    expect(get("pluginList").innerHTML).toContain('<div class="plugin-name">altair-mode');
+    expect(get("inlineFoundList").innerHTML).toContain('data-name="altair-mode"');
     expect(get("loadError").hidden).toBe(true);
   } finally {
     await service.close();
@@ -365,7 +365,7 @@ test("Magpie visibility, document visibility and focus only refresh state, coale
   frame.visible(true);
   frame.focus();
   await settle();
-  expect(frame.get("pluginList").innerHTML).toContain("No third-party Agent Plugins found");
+  expect(frame.get("pluginList").innerHTML).toContain("No plugins in the library yet");
   frame.focus();
   await settle();
   frame.visible(true);
@@ -392,7 +392,9 @@ test("opening during a background check reads its completion without starting an
       calls.push([options.method, new URL(url).pathname]);
       return Response.json(await manager.getSnapshot());
     }, base, (fn) => timers.push(fn));
-    expect(frame.get("pluginList").innerHTML).toContain("Update available");
+    expect(frame.get("pluginList").innerHTML).toContain("Update v2.5.0");
+    expect(frame.get("updateStaleBtn").hidden).toBe(false);
+    expect(frame.get("updateStaleBtn").textContent).toBe("Update 1");
     expect(frame.get("checkAllBtn").disabled).toBe(true);
     expect(timers).toHaveLength(1);
     manager.inFlight.clear();
@@ -406,7 +408,7 @@ test("opening during a background check reads its completion without starting an
   }
 });
 
-test("a busy sidebar defers its next read until the source dialog closes", async () => {
+test("a busy sidebar defers its next read until the inline finder draft is cleared", async () => {
   const snapshot = await makeManager().getSnapshot();
   const html = renderAppHtml({ pageToken: "test", initialState: { ...snapshot, checkingAll: true } });
   const calls = [];
@@ -416,41 +418,72 @@ test("a busy sidebar defers its next read until the source dialog closes", async
     return Response.json(snapshot);
   }, undefined, (fn) => timers.push(fn));
   const { get } = frame;
-  get("addBtn").listeners.click();
   get("srcInput").value = "draft/plugin";
   timers.shift()();
   frame.visible(true);
   frame.focus();
   expect(calls).toEqual([]);
   expect(get("srcInput").value).toBe("draft/plugin");
-  get("addModal").listeners.cancel({ preventDefault() {} });
+  get("cancelProbeBtn").listeners.click();
   await settle();
-  expect(get("addModal").open).toBe(false);
+  expect(get("srcInput").value).toBe("");
   expect(get("checkAllBtn").disabled).toBe(false);
   expect(calls).toEqual([["GET", "/api/state"]]);
 });
 
-test("failed toolbar changes restore the saved interval and built-in filter", async () => {
+test("failed settings changes restore auto-update and built-in switches", async () => {
   const html = renderAppHtml({ pageToken: "test", initialState: await makeManager().getSnapshot() });
   const calls = [];
   const { get } = openSidebar(html, async (url, options) => {
     calls.push([options.method, new URL(url).pathname, JSON.parse(options.body)]);
     throw new Error("Settings unavailable");
   });
-  get("intervalSelect").value = "24";
-  await get("intervalSelect").listeners.change();
+  get("autoUpdateToggle").checked = false;
+  get("autoUpdateToggle").listeners.change();
+  await settle();
   get("showBuiltin").checked = true;
-  await get("showBuiltin").listeners.change();
-  expect(get("intervalSelect").value).toBe("6");
+  get("showBuiltin").listeners.change();
+  await settle();
+  expect(get("autoUpdateToggle").checked).toBe(true);
   expect(get("showBuiltin").checked).toBe(false);
   expect(get("toast").textContent).toBe("Settings unavailable");
   expect(calls).toEqual([
-    ["PATCH", "/api/settings", { checkIntervalHours: 24 }],
+    ["PATCH", "/api/settings", { autoUpdate: false }],
     ["PATCH", "/api/settings", { showBuiltin: true }],
   ]);
 });
 
-test("a stalled manual check has a timeout, keeps the cards and never repeats the write", async () => {
+test("check-for-updates sends applyAuto=false and updateStaleBtn triggers batch update-all", async () => {
+  const manager = makeManager();
+  manager.store.listTracked = () => ({
+    "altair-mode": { policy: "notify", latestVersion: "2.5.0", hosts: ["antigravity", "codex"] },
+  });
+  const snapshot = await manager.getSnapshot();
+  const html = renderAppHtml({ pageToken: "test", initialState: snapshot });
+  const calls = [];
+  const { get } = openSidebar(html, async (url, options) => {
+    const body = options.body ? JSON.parse(options.body) : null;
+    calls.push([options.method, new URL(url).pathname, body]);
+    if (url.endsWith("api/check")) {
+      return Response.json({ checked: 1, results: [{ name: "altair-mode", ok: true, outdatedHosts: ["antigravity"] }] });
+    }
+    if (url.endsWith("api/plugins/update-all")) {
+      return Response.json({ ok: true, updated: ["altair-mode"], failed: [] });
+    }
+    return Response.json(snapshot);
+  });
+  await get("checkAllBtn").listeners.click();
+  await get("updateStaleBtn").listeners.click();
+  await settle();
+  expect(calls).toEqual([
+    ["POST", "/api/check", { applyAuto: false }],
+    ["GET", "/api/state", null],
+    ["POST", "/api/plugins/update-all", { names: ["altair-mode"] }],
+    ["GET", "/api/state", null],
+  ]);
+});
+
+test("a stalled manual check has a timeout, keeps the rows and never repeats the write", async () => {
   const html = renderAppHtml({ pageToken: "test", initialState: await makeManager().getSnapshot() });
   const calls = [];
   const frame = openSidebar(html, async (url, options) => {
@@ -461,11 +494,11 @@ test("a stalled manual check has a timeout, keeps the cards and never repeats th
   expect(calls).toEqual([["POST", "/api/check", true]]);
   expect(frame.get("checkAllBtn").disabled).toBe(false);
   expect(frame.get("loadMessage").textContent).toContain("still");
-  expect(frame.get("pluginList").innerHTML).toContain("altair-mode");
+  expect(frame.get("inlineFoundList").innerHTML).toContain("altair-mode");
   expect(frame.location.reloads).toBe(0);
 });
 
-test("a delayed focus scan cannot overwrite a newer edit, and a failed read keeps the cards", async () => {
+test("a delayed focus scan cannot overwrite a newer edit, and a failed read keeps the rows", async () => {
   const snapshot = await makeManager().getSnapshot();
   const html = renderAppHtml({ pageToken: "test", initialState: snapshot });
   const scan = Promise.withResolvers();
@@ -473,20 +506,21 @@ test("a delayed focus scan cannot overwrite a newer edit, and a failed read keep
   const frame = openSidebar(html, async (_, { method }) => {
     methods.push(method);
     if (methods.length === 1) return scan.promise;
-    if (method === "PATCH") return Response.json({ settings: { checkIntervalHours: 12 } });
+    if (method === "PATCH") return Response.json({ settings: { ...snapshot.settings, autoUpdate: false } });
     throw new TypeError("Failed to fetch");
   });
   frame.focus();
-  const interval = frame.get("intervalSelect");
-  interval.value = "12";
-  await interval.listeners.change();
+  const toggle = frame.get("autoUpdateToggle");
+  toggle.checked = false;
+  toggle.listeners.change();
+  await settle();
   scan.resolve(Response.json({ ...snapshot, plugins: [] }));
   await settle();
-  expect(interval.value).toBe("12");
+  expect(toggle.checked).toBe(false);
   frame.visible(true);
   await settle();
   expect(frame.get("loadError").hidden).toBe(false);
-  expect(frame.get("pluginList").innerHTML).toContain("altair-mode");
+  expect(frame.get("inlineFoundList").innerHTML).toContain("altair-mode");
   expect(frame.location.reloads).toBe(0);
   expect(methods).toEqual(["GET", "PATCH", "GET"]);
 });
@@ -507,8 +541,6 @@ test("a retained frame recovers once on 401, even when a fresh page also gets 40
   expect(next.hash).toBe("#plugins");
   expect(next.href).not.toContain("old");
 
-  // A failed scan falls back to GET immediately on every load. A per-document
-  // boolean alone would cause unbounded navigation here.
   const fallback = renderAppHtml({ pageToken: "still-invalid" });
   const retry = openSidebar(fallback, unauthorized, next.href);
   await settle();
@@ -521,7 +553,6 @@ test("a retained frame recovers once on 401, even when a fresh page also gets 40
   retry.get("retryLoadBtn").listeners.click();
   expect(retry.location.reloads).toBe(1);
 
-  // After a confirmed authenticated read a later restart can recover again.
   let stale = false;
   const fresh = openSidebar(renderAppHtml({ pageToken: "fresh", initialState: snapshot }), async (_, options) =>
     !stale && options.headers["X-Plugin-Token"] === "fresh" ? Response.json(snapshot) : unauthorized(), next.href);
@@ -534,26 +565,24 @@ test("a retained frame recovers once on 401, even when a fresh page also gets 40
   expect(fresh.location.reloads).toBe(1);
 });
 
-test("401 in a modal preserves the typed draft until close and never resubmits it", async () => {
+test("401 while inspecting or saving in the inline finder preserves the draft until cancelled and never resubmits", async () => {
   const html = renderAppHtml({ pageToken: "test", initialState: await makeManager().getSnapshot() });
   const calls = [];
   const frame = openSidebar(html, async (url, options) => {
     calls.push([new URL(url).pathname, options.method]);
     return unauthorized();
   });
-  frame.get("addBtn").listeners.click();
   frame.get("srcInput").value = "draft/repo";
   frame.visible(true);
   frame.focus();
-  await frame.get("savePluginBtn").listeners.click();
+  await frame.get("inspectBtn").listeners.click();
   expect(frame.location.reloads).toBe(0);
   expect(frame.get("srcInput").value).toBe("draft/repo");
-  expect(frame.get("addModal").open).toBe(true);
-  expect(frame.get("modalError").textContent).toContain("expired");
-  expect(frame.get("savePluginBtn").disabled).toBe(false);
-  frame.get("cancelModalBtn").listeners.click();
+  expect(frame.get("finderError").textContent).toContain("expired");
+  expect(frame.get("inspectBtn").disabled).toBe(false);
+  frame.get("cancelProbeBtn").listeners.click();
   expect(frame.location.reloads).toBe(1);
-  expect(calls).toEqual([["/api/plugins", "POST"]]);
+  expect(calls).toEqual([["/api/plugins/inspect", "POST"]]);
 });
 
 test("a rejected check releases the button and reloads once without retrying the write", async () => {
@@ -579,7 +608,7 @@ test("a rejected check releases the button and reloads once without retrying the
     await checking;
     expect(button.disabled).toBe(false);
     expect(button.textContent).toBe("检查更新");
-    expect(get("pluginList").innerHTML).toContain('<div class="plugin-name">altair-mode');
+    expect(get("inlineFoundList").innerHTML).toContain('data-name="altair-mode"');
     expect(get("loadError").hidden).toBe(false);
     expect(get("loadMessage").textContent).toContain("重新加载");
     expect(frame.location.reloads).toBe(1);

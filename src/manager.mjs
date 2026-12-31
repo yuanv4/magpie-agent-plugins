@@ -160,8 +160,20 @@ export class PluginManager {
           }
         }
 
+        let check = null;
+        if (bucket.tracked) {
+          if (bucket.lastError) {
+            check = { status: "unknown", error: bucket.lastError, checkedAt: bucket.lastCheckedAt };
+          } else if (updateAvailable) {
+            check = { status: "update", version: bucket.latestVersion, checkedAt: bucket.lastCheckedAt };
+          } else if (bucket.lastCheckedAt) {
+            check = { status: "current", checkedAt: bucket.lastCheckedAt };
+          }
+        }
+
         return {
           ...bucket,
+          check,
           drift,
           uniqueVersions,
           updateAvailable,
@@ -177,6 +189,19 @@ export class PluginManager {
         return a.name.localeCompare(b.name);
       });
 
+    const lastCheckAt = typeof this.store.getLastCheckAt === "function" ? this.store.getLastCheckAt() : null;
+    const trackedCount = Object.keys(trackedMap).length;
+    const intervalHours = Number(settings.checkIntervalHours ?? 6);
+    let checkDue = false;
+    if (trackedCount > 0 && intervalHours > 0) {
+      if (!lastCheckAt) {
+        checkDue = true;
+      } else {
+        const elapsed = Date.now() - Date.parse(lastCheckAt);
+        checkDue = !Number.isFinite(elapsed) || elapsed >= intervalHours * 3600 * 1000;
+      }
+    }
+
     return {
       hosts: hostSnapshots.map((h) => ({
         id: h.id,
@@ -189,8 +214,21 @@ export class PluginManager {
       plugins,
       settings,
       logs: this.store.getLogs(),
+      lastCheckAt,
+      checkDue,
       checkingAll: this.inFlight.has("__check_all__"),
     };
+  }
+
+  async getPluginDetail(name) {
+    const snapshot = await this.getSnapshot();
+    const plugin = snapshot.plugins.find((p) => p.name === name);
+    if (!plugin) {
+      const err = new Error(`Plugin "${name}" not found`);
+      err.status = 404;
+      throw err;
+    }
+    return { plugin, hosts: snapshot.hosts };
   }
 
   async previewSource({ source, ref, subpath, pluginName }) {
@@ -479,10 +517,44 @@ export class PluginManager {
       for (const name of names) {
         summary.push(await this.checkOne(name, { applyAuto }));
       }
+      if (typeof this.store.setLastCheckAt === "function") {
+        this.store.setLastCheckAt(new Date().toISOString());
+      }
       return { checked: summary.length, results: summary };
     } finally {
       this.inFlight.delete("__check_all__");
     }
+  }
+
+  async updateAllPlugins({ names } = {}) {
+    const tracked = this.store.listTracked();
+    const targets = Array.isArray(names) && names.length > 0
+      ? names.filter((n) => typeof n === "string" && tracked[n])
+      : Object.keys(tracked);
+
+    const updated = [];
+    const failed = [];
+    for (const name of targets) {
+      try {
+        const res = await this.syncPlugin(name, { reason: "upgrade", force: true });
+        if (res.ok) {
+          updated.push(name);
+        } else {
+          const errMsg = Object.entries(res.results || {})
+            .filter(([, r]) => !r.ok)
+            .map(([h, r]) => `${h}: ${r.error}`)
+            .join(" | ");
+          failed.push({ name, error: errMsg || "Update failed" });
+        }
+      } catch (err) {
+        failed.push({ name, error: err?.message || String(err) });
+      }
+    }
+    return {
+      ok: failed.length === 0,
+      updated,
+      failed,
+    };
   }
 
   async checkOne(name, { applyAuto = true } = {}) {
@@ -523,8 +595,9 @@ export class PluginManager {
       }
 
       let autoUpgraded = null;
+      const autoEnabled = this.store.getSettings().autoUpdate !== false;
       if (outdatedHosts.length > 0) {
-        if (applyAuto && tracked.policy === "auto") {
+        if (applyAuto && autoEnabled && tracked.policy === "auto") {
           autoUpgraded = await this.syncPlugin(name, {
             targetHosts: outdatedHosts,
             reason: "auto-update",
@@ -578,17 +651,18 @@ export class PluginManager {
 
   reschedule() {
     this.stopScheduler();
-    const { checkIntervalHours } = this.store.getSettings();
+    const { checkIntervalHours, autoUpdate } = this.store.getSettings();
     if (!checkIntervalHours || checkIntervalHours <= 0) return;
 
     const intervalMs = Math.max(5 * 60 * 1000, Math.round(checkIntervalHours * 3600 * 1000));
+    const applyAuto = autoUpdate !== false;
     this.startupTimer = setTimeout(() => {
-      this.checkUpdates({ applyAuto: true }).catch(() => {});
+      this.checkUpdates({ applyAuto }).catch(() => {});
     }, 60_000);
     this.startupTimer.unref?.();
 
     this.schedulerTimer = setInterval(() => {
-      this.checkUpdates({ applyAuto: true }).catch(() => {});
+      this.checkUpdates({ applyAuto }).catch(() => {});
     }, intervalMs);
     this.schedulerTimer.unref?.();
   }
