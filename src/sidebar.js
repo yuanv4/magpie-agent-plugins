@@ -564,7 +564,7 @@ function mountSidebar(CONFIG, initialState) {
     const who = [log.plugin, log.host, log.action].filter(Boolean).join(" / ");
     return '<tr><td><time datetime="' + esc(log.time) + '">' + esc(formatTime(log.time)) + "</time></td>"
       + "<td>" + level + "</td>"
-      + "<td>" + (who ? "<b>" + esc(who) + "</b>" : "") + esc(log.message) + "</td></tr>";
+      + "<td>" + (who ? "<b>" + esc(who) + "</b> " : "") + esc(log.message) + "</td></tr>";
   }
 
   function renderSegs(container, options, current, attr) {

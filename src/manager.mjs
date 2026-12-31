@@ -439,18 +439,45 @@ export class PluginManager {
       }
 
       const results = {};
+      const beforeByHost = new Map();
+      for (const hostId of hostsToUpdate) {
+        const adapter = this.hostMap.get(hostId);
+        const beforeList = await adapter.list().catch(() => []);
+        beforeByHost.set(hostId, beforeList.find((p) => p.name === name && !p.builtin) || null);
+      }
+
+      const hostsNeedingWork = hostsToUpdate.filter((hostId) => {
+        if (reason !== "install") return true;
+        const before = beforeByHost.get(hostId);
+        if (!before) return true;
+        if (info.manifest.version && isNewerVersion(info.manifest.version, before.version)) return true;
+        results[hostId] = {
+          ok: true,
+          skipped: true,
+          previousVersion: before.version || null,
+          version: before.version || info.manifest.version || null,
+        };
+        this.store.appendLog({
+          level: "info",
+          plugin: name,
+          host: hostId,
+          action: reason,
+          message: `Already at ${before.version || info.manifest.version || "latest"} (skipped reinstall)`,
+        });
+        return false;
+      });
+
       let staged = null;
 
       try {
-        if (hostsToUpdate.includes("antigravity")) {
+        if (hostsNeedingWork.includes("antigravity")) {
           staged = await this.stageSource(info.source);
         }
 
-        for (const hostId of hostsToUpdate) {
+        for (const hostId of hostsNeedingWork) {
           const adapter = this.hostMap.get(hostId);
           try {
-            const beforeList = await adapter.list().catch(() => []);
-            const before = beforeList.find((p) => p.name === name && !p.builtin);
+            const before = beforeByHost.get(hostId);
             const installed = await adapter.installOrUpgrade({
               stagedDir: staged?.dir || "",
               sourceSpec: info.source,

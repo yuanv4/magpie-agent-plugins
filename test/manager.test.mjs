@@ -157,6 +157,45 @@ describe("PluginManager", () => {
       fs.rmSync(dataDir, { recursive: true, force: true });
     }
   });
+
+  test("addPlugin with installNow skips redundant reinstall on hosts already at latest version", async () => {
+    const dataDir = makeTempDir();
+    try {
+      const store = new StateStore(dataDir);
+      const agy = createFakeHost("antigravity", "Antigravity (agy)", [
+        { name: "altair-mode", version: "2.4.1" },
+      ]);
+      const codex = createFakeHost("codex", "Codex CLI", [
+        { name: "altair-mode", version: "2.4.1" },
+      ]);
+      let stagedCalls = 0;
+      const inspectSource = async (src) => ({
+        source: { kind: "github", raw: src, owner: "yuanv4", repo: "altair-mode", ref: "release", subpath: "plugins/altair-mode" },
+        manifest: { name: "altair-mode", version: "2.4.1", spec: "agent-plugins-1.0", description: "Altair Mode" },
+        marketplace: { name: "altair-mode", pluginPath: "plugins/altair-mode", plugins: [] },
+      });
+      const stageSource = async () => {
+        stagedCalls++;
+        return { dir: dataDir, manifest: { name: "altair-mode", version: "2.4.1" }, cleanup: () => {} };
+      };
+      const mgr = new PluginManager({ store, hosts: [agy, codex], inspectSource, stageSource });
+
+      const out = await mgr.addPlugin({
+        source: "yuanv4/altair-mode",
+        hosts: ["antigravity", "codex"],
+        policy: "auto",
+        installNow: true,
+      });
+      expect(out.results.ok).toBe(true);
+      expect(out.results.results.antigravity.skipped).toBe(true);
+      expect(out.results.results.codex.skipped).toBe(true);
+      expect(stagedCalls).toBe(0);
+      expect(agy.calls).toHaveLength(0);
+      expect(codex.calls).toHaveLength(0);
+    } finally {
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("host adapters", () => {
@@ -267,5 +306,51 @@ describe("host adapters", () => {
     expect(calls.some((a) => a[1] === "marketplace" && a[2] === "upgrade")).toBe(true);
     expect(calls.some((a) => a[1] === "remove")).toBe(true);
     expect(calls.some((a) => a[1] === "add")).toBe(true);
+  });
+
+  test("codex adapter retries marketplace upgrade with openssl on Windows schannel handshake failure", async () => {
+    let upgradeAttempts = 0;
+    const seenEnvs = [];
+    const execImpl = async (_bin, args, opts = {}) => {
+      if (args[1] === "list") {
+        return {
+          ok: true,
+          code: 0,
+          stdout: JSON.stringify({
+            installed: [{
+              pluginId: "altair-mode@altair-mode",
+              name: "altair-mode",
+              marketplaceName: "altair-mode",
+              version: "2.4.1",
+              enabled: true,
+              marketplaceSource: { sourceType: "git", source: "https://github.com/yuanv4/altair-mode.git" },
+            }],
+          }),
+          stderr: "",
+        };
+      }
+      if (args[1] === "marketplace" && args[2] === "upgrade") {
+        upgradeAttempts++;
+        seenEnvs.push(opts.env || {});
+        if (upgradeAttempts === 1) {
+          return {
+            ok: false,
+            code: 1,
+            stdout: "",
+            stderr: "Failed to upgrade marketplace `altair-mode`: git ls-remote marketplace source failed with status exit code: 128: fatal: unable to access 'https://github.com/yuanv4/altair-mode.git/': schannel: failed to receive handshake, SSL/TLS connection failed",
+          };
+        }
+        return { ok: true, code: 0, stdout: "{}", stderr: "" };
+      }
+      return { ok: true, code: 0, stdout: "{}", stderr: "" };
+    };
+
+    const codex = createCodexHost({ execImpl });
+    const res = await codex.installOrUpgrade({ pluginName: "altair-mode", expectedVersion: "2.4.1" });
+    expect(res.version).toBe("2.4.1");
+    expect(upgradeAttempts).toBe(2);
+    expect(seenEnvs[0].GIT_SSL_BACKEND).toBeUndefined();
+    expect(seenEnvs[1].GIT_SSL_BACKEND).toBe("openssl");
+    expect(seenEnvs[1].GIT_HTTP_VERSION).toBe("HTTP/1.1");
   });
 });

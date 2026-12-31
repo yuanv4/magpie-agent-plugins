@@ -1,7 +1,7 @@
 // Codex CLI host adapter.
 // Uses native `codex plugin list/marketplace/add/remove` commands.
 import fs from "node:fs";
-import { execCommand, extractJson, isBinaryAvailable } from "../exec.mjs";
+import { execCommand, execWithGitTlsRetry, extractJson, isBinaryAvailable } from "../exec.mjs";
 import { isValidPluginName, readPluginDirectory } from "../manifest.mjs";
 import { isNewerVersion } from "../semver.mjs";
 
@@ -84,7 +84,8 @@ export function createCodexHost({ execImpl = execCommand, bin = "codex" } = {}) 
       if (existing && targetMarketplace) {
         // 1. Refresh configured marketplace snapshot when backed by Git.
         if (existing.marketplaceSource?.sourceType === "git") {
-          const up = await execImpl(
+          const up = await execWithGitTlsRetry(
+            execImpl,
             bin,
             ["plugin", "marketplace", "upgrade", targetMarketplace, "--json"],
             { timeoutMs: 120_000 },
@@ -138,13 +139,19 @@ export function createCodexHost({ execImpl = execCommand, bin = "codex" } = {}) 
       addMktArgs.push("--json");
 
       // Marketplace may already exist; ignore already-exists error and upgrade it.
-      const mktAdd = await execImpl(bin, addMktArgs, { timeoutMs: 120_000 });
+      const mktAdd = await execWithGitTlsRetry(execImpl, bin, addMktArgs, { timeoutMs: 120_000 });
       if (!mktAdd.ok) {
         const msg = `${mktAdd.stderr}\n${mktAdd.stdout}`;
         if (/already|exists/i.test(msg)) {
-          await execImpl(bin, ["plugin", "marketplace", "upgrade", targetMarketplace, "--json"], {
-            timeoutMs: 120_000,
-          });
+          const mktUp = await execWithGitTlsRetry(
+            execImpl,
+            bin,
+            ["plugin", "marketplace", "upgrade", targetMarketplace, "--json"],
+            { timeoutMs: 120_000 },
+          );
+          if (!mktUp.ok) {
+            throw new Error(`codex plugin marketplace upgrade failed: ${(mktUp.stderr || mktUp.stdout).trim()}`);
+          }
         } else {
           throw new Error(`codex plugin marketplace add failed: ${msg.trim()}`);
         }

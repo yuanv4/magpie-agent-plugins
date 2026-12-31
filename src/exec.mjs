@@ -74,6 +74,32 @@ export function execCommand(command, args = [], options = {}) {
   });
 }
 
+export const TRANSIENT_GIT_TLS_RE =
+  /schannel|SSL\/TLS|failed to receive handshake|Connection was reset|Recv failure|OpenSSL SSL_connect|gnutls_handshake|unexpected EOF|RPC failed/i;
+
+export async function execWithGitTlsRetry(execImpl, command, args, options = {}) {
+  const first = await execImpl(command, args, options);
+  if (first.ok) return first;
+  const output = `${first.stderr || ""}\n${first.stdout || ""}`;
+  if (!TRANSIENT_GIT_TLS_RE.test(output)) return first;
+
+  const baseEnv = options.env || {};
+  const retryOpts = {
+    ...options,
+    env: {
+      ...baseEnv,
+      GIT_SSL_BACKEND: "openssl",
+      GIT_HTTP_VERSION: "HTTP/1.1",
+    },
+  };
+  const second = await execImpl(command, args, retryOpts);
+  if (second.ok) return second;
+
+  const secondOutput = `${second.stderr || ""}\n${second.stdout || ""}`;
+  if (!TRANSIENT_GIT_TLS_RE.test(secondOutput)) return second;
+  return execImpl(command, args, retryOpts);
+}
+
 export async function isBinaryAvailable(command, versionArgs = ["--version"]) {
   try {
     const res = await execCommand(command, versionArgs, { timeoutMs: 8_000 });

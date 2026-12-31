@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
-import { execCommand } from "./exec.mjs";
+import { execCommand, execWithGitTlsRetry } from "./exec.mjs";
 import {
   isValidPluginName,
   normalizeMarketplaceManifest,
@@ -316,7 +316,7 @@ export async function stageSource(sourceSpec, options = {}) {
         cloneArgs.push("--branch", sourceSpec.ref);
       }
       cloneArgs.push(sourceSpec.cloneUrl, repoDir);
-      const res = await execImpl("git", cloneArgs, { timeoutMs: 120_000 });
+      const res = await execWithGitTlsRetry(execImpl, "git", cloneArgs, { timeoutMs: 120_000 });
       if (!res.ok) {
         throw new Error(`git clone failed: ${(res.stderr || res.stdout).trim()}`);
       }
