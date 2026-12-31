@@ -4,6 +4,16 @@ import { readFileSync } from "node:fs";
 const styles = readFileSync(new URL("./ui.css", import.meta.url), "utf8");
 const sidebar = readFileSync(new URL("./sidebar.js", import.meta.url), "utf8");
 
+function loadSvgDataUri(relPath) {
+  const raw = readFileSync(new URL(relPath, import.meta.url));
+  return "data:image/svg+xml;base64," + raw.toString("base64");
+}
+
+const HOST_ICONS = {
+  antigravity: loadSvgDataUri("./icons/antigravity-color.svg"),
+  codex: loadSvgDataUri("./icons/codex-color.svg"),
+};
+
 export const THEME_KEYS = [
   "bg", "card", "pane", "fg", "fg-2", "muted", "faint", "line", "accent", "accent-soft",
   "accent-fg", "green", "red", "amber", "font", "code",
@@ -104,7 +114,7 @@ function pageState({ hosts, plugins, settings, logs, lastCheckAt, checkDue, chec
 }
 
 export function renderAppBody({ pageToken, lang, initialState }) {
-  const config = { pageToken, lang: language(lang), themeKeys: THEME_KEYS };
+  const config = { pageToken, lang: language(lang), themeKeys: THEME_KEYS, hostIcons: HOST_ICONS };
   return `
   <div id="loadError" class="lib-problems" role="alert" hidden>
     <div class="lib-problems-head">

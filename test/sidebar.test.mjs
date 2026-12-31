@@ -260,9 +260,11 @@ test("the sync tag requires every selected host to have the upstream version and
   const rows = () => openSidebar(renderAppHtml({ pageToken: "test", initialState: snapshot }))
     .get("pluginList").innerHTML;
   expect(rows()).toContain("In sync");
+  expect(rows()).toContain("host-all-btn on");
+  expect(rows()).toContain("data:image/svg+xml;base64,");
   delete snapshot.plugins[0].hosts.codex;
   expect(rows()).not.toContain("In sync");
-  expect(rows()).toContain('data-host="codex" title="Give it to Codex" aria-pressed="false"');
+  expect(rows()).toContain('data-host="codex" style="--k:0" title="Give it to Codex" aria-label="Give it to Codex" aria-pressed="false"');
   snapshot.plugins[0].targetHosts = ["antigravity"];
   expect(rows()).toContain("In sync");
 });

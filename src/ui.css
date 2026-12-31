@@ -160,7 +160,7 @@ option { background: var(--card); color: var(--fg); }
   align-items: center;
   gap: 5px;
   height: 22px;
-  padding: 0 8px;
+  padding: 0 8px 0 6px;
   border-radius: 6px;
   border: 1px solid var(--line);
   background: var(--pane);
@@ -169,9 +169,30 @@ option { background: var(--card); color: var(--fg); }
   font-variant-numeric: tabular-nums;
 }
 .host-pill b { font-weight: 500; color: var(--fg-2); }
-.host-pill .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: none; }
+.host-pill .ic { width: 13px; height: 13px; }
+.host-pill.off .ic { filter: grayscale(1); opacity: .45; }
+.host-pill .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--faint); flex: none; }
 .host-pill .dot.ok { background: var(--green); }
 .host-pill .dot.warn { background: var(--amber); }
+
+/* Brand agent icon wrapper (1:1 from Magpie .ic) */
+.ic {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 3px;
+  overflow: hidden;
+}
+.ic img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+}
+.lib-glyph .ic { width: 16px; height: 16px; }
 
 .segs {
   display: inline-flex;
@@ -406,7 +427,7 @@ option { background: var(--card); color: var(--fg); }
 .lib-tag.danger { color: var(--red); background: var(--red-soft); }
 .lib-tag.lib-unchecked { color: var(--faint); font-weight: 400; }
 
-/* Host toggle chips (1:1 from Magpie .lib-agents / .lib-ag) */
+/* Host toggle chips (1:1 from Magpie .lib-agents / .lib-ag / holdHand) */
 .lib-agents {
   display: flex;
   align-items: center;
@@ -418,27 +439,36 @@ option { background: var(--card); color: var(--fg); }
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 24px;
+  justify-content: center;
+  gap: 6px;
+  height: 26px;
+  min-width: 26px;
   padding: 0 8px 0 6px;
   border-radius: 7px;
   border: 1px solid transparent;
   background: transparent;
-  font-size: 11.5px;
-  color: var(--faint);
-  transition: background-color .14s, border-color .14s, color .14s, transform .12s var(--ease);
+  font-size: 12px;
+  color: var(--muted);
+  transition: background-color .14s, border-color .14s, color .14s, transform .14s var(--ease);
 }
-.lib-ag svg { width: 13px; height: 13px; flex: none; opacity: .45; }
-.lib-ag:hover:not(:disabled) { background: var(--pill); color: var(--fg-2); }
-.lib-ag:hover:not(:disabled) svg { opacity: .8; }
+.lib-ag .ic {
+  width: 15px;
+  height: 15px;
+  filter: grayscale(1);
+  opacity: .35;
+  transition: filter .14s, opacity .14s;
+}
+.lib-ag:hover:not(:disabled) { background: var(--pill); color: var(--fg); }
+.lib-ag:hover:not(:disabled) .ic { opacity: .75; }
 .lib-ag.on {
   background: var(--card);
   border-color: var(--line);
   color: var(--fg);
   box-shadow: 0 1px 1px rgba(0, 0, 0, .06);
 }
-.lib-ag.on svg { opacity: 1; color: var(--accent); }
-.lib-ag.disabled-host { opacity: .6; border-style: dashed; }
+.lib-ag.on .ic { filter: none; opacity: 1; }
+.lib-ag.via { border-style: dashed; }
+.lib-ag.via .ic { opacity: .58; }
 .lib-ag.warn::after {
   content: "";
   position: absolute;
@@ -450,9 +480,108 @@ option { background: var(--card); color: var(--fg); }
   background: var(--amber);
   box-shadow: 0 0 0 2px var(--card);
 }
-.lib-ag.blocked { opacity: .38; cursor: default; }
-.lib-ag .ag-v { font: 400 10.5px/1 var(--magpie-code); color: var(--muted); }
-.lib-ag.warn .ag-v { color: var(--amber); }
+.lib-ag.blocked { opacity: .35; cursor: default; }
+.lib-ag.blocked:hover { background: transparent; }
+.lib-ag:active:not(:disabled):not(.blocked) { transform: scale(.92); }
+.lib-ag.busy { pointer-events: none; }
+.lib-ag.busy .ic { animation: chip-pulse .75s ease-in-out infinite alternate; }
+@keyframes chip-pulse { from { opacity: .35; } to { opacity: 1; } }
+
+/* Compact stacked -> fanned icon-only chips inside plugin rows (1:1 Magpie Skills/MCP) */
+.lib-row > .lib-agents {
+  flex-wrap: nowrap;
+  gap: 0;
+  padding-left: 4px;
+  --lib-stack: -5px;
+  --lib-fan: 3px;
+}
+.lib-row > .lib-agents .lib-ag[data-host] {
+  flex: none;
+  width: 24px;
+  min-width: 0;
+  height: 24px;
+  padding: 0;
+  background: var(--card);
+  border-color: var(--line-2);
+  box-shadow: none;
+  translate: calc(var(--k, 0) * (var(--lib-fan) - var(--lib-stack))) 0;
+  transition: background-color .14s, border-color .14s, transform .14s var(--ease),
+    outline-color .14s, box-shadow .14s, translate .16s cubic-bezier(.32, .72, 0, 1);
+}
+.lib-row > .lib-agents.fanned .lib-ag[data-host] {
+  translate: 0 0;
+  box-shadow: none;
+}
+.lib-row > .lib-agents .lib-ag[data-host] .ic { width: 14px; height: 14px; }
+.lib-row > .lib-agents .lib-ag[data-host]:not(:focus-visible) {
+  outline: 1.5px solid var(--pane);
+  outline-offset: 0;
+}
+.lib-row > .lib-agents.fanned .lib-ag[data-host]:not(:focus-visible) { outline-color: transparent; }
+.lib-row.click:hover > .lib-agents .lib-ag[data-host]:not(:focus-visible) { outline-color: var(--card-2); }
+.lib-row.click:hover > .lib-agents.fanned .lib-ag[data-host]:not(:focus-visible) { outline-color: transparent; }
+.lib-row > .lib-agents .lib-ag[data-host] + .lib-ag[data-host] { margin-left: var(--lib-fan); }
+.lib-row > .lib-agents .lib-ag[data-host].on {
+  border-color: var(--line);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .08);
+}
+.lib-row > .lib-agents .lib-ag[data-host].warn { z-index: 1; }
+.lib-row > .lib-agents .lib-ag[data-host]:hover:not(:disabled) {
+  background: var(--pill);
+  z-index: 2;
+}
+.lib-row > .lib-agents .lib-ag.all {
+  width: auto;
+  height: 24px;
+  padding: 0 7px;
+  margin-right: 6px;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.lib-row > .lib-agents .lib-ag.all:hover:not(:disabled) { background: var(--pill); color: var(--fg); }
+.lib-row > .lib-agents .lib-ag.all.on { background: var(--pill); color: var(--fg); }
+
+/* Probe editor host chips (icon + name, 1:1 from Magpie .editor .lib-ag) */
+.lib-probefoot .lib-agents { gap: 5px; }
+.lib-probefoot .lib-ag { height: 24px; padding: 0 8px 0 6px; border-color: var(--line); font-size: 11.5px; }
+.lib-probefoot .lib-ag.on {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+}
+
+/* Found-row host icon strip (1:1 from Magpie .lib-have) */
+.lib-have {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+.lib-have-item {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--card);
+  border: 1px solid var(--line-2);
+}
+.lib-have-item .ic { width: 14px; height: 14px; }
+.lib-have-item.warn::after {
+  content: "";
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--amber);
+  box-shadow: 0 0 0 1.5px var(--card);
+}
 
 /* Hover row actions (1:1 from Magpie .lib-rowacts / .lib-icon) */
 .lib-rowacts {

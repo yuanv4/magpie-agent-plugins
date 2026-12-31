@@ -100,9 +100,15 @@ function mountSidebar(CONFIG, initialState) {
       detailSkills: "包含技能",
       detailMcp: "MCP 服务",
       detailLoading: "正在读取技能与 MCP 清单…",
-      hostTipInstall: (h) => "未安装到 " + h + " — 点击安装",
+      allLabel: "全部",
+      allTipAdd: (n) => "安装或同步到全部 " + n + " 个可用宿主",
+      allTipRemove: (n) => "全部 " + n + " 个可用宿主均已安装 — 点击从全部宿主卸载",
+      confirmUninstallAll: (name, n) => "确定从全部 " + n + " 个宿主卸载 " + name + "？插件会保留在库中。",
+      hostTipInstall: (h) => "分发给 " + h + " — 点击安装",
       hostTipUpgrade: (h, v, lv) => h + " · v" + v + (lv ? " → v" + lv : "") + " — 点击升级",
       hostTipActive: (h, v, s, m) => h + " · v" + v + " (" + s + ", " + m + ") — 点击卸载",
+      hostTipDisabled: (h, v) => h + " · v" + v + " (已禁用) — 点击卸载",
+      hostTipFound: (h, v, s, m) => h + " · v" + v + " (" + s + ", " + m + ")",
       hostTipMissing: (h) => h + " CLI 未安装",
     },
     en: {
@@ -204,9 +210,15 @@ function mountSidebar(CONFIG, initialState) {
       detailSkills: "Skills",
       detailMcp: "MCP servers",
       detailLoading: "Loading skills and MCP servers…",
+      allLabel: "All",
+      allTipAdd: (n) => "Give it to all " + n + " available hosts",
+      allTipRemove: (n) => "Every available host has it — click to uninstall from all " + n,
+      confirmUninstallAll: (name, n) => "Uninstall " + name + " from all " + n + " hosts? It stays tracked in the library.",
       hostTipInstall: (h) => "Give it to " + h,
       hostTipUpgrade: (h, v, lv) => h + " · v" + v + (lv ? " → v" + lv : "") + " — click to upgrade",
       hostTipActive: (h, v, s, m) => h + " · v" + v + " (" + s + ", " + m + ") — click to uninstall",
+      hostTipDisabled: (h, v) => h + " · v" + v + " (disabled) — click to uninstall",
+      hostTipFound: (h, v, s, m) => h + " · v" + v + " (" + s + ", " + m + ")",
       hostTipMissing: (h) => h + " CLI not installed",
     },
   };
@@ -296,7 +308,9 @@ function mountSidebar(CONFIG, initialState) {
   }
 
   function hostIcon(id) {
-    return ICONS[id] || ICONS.host;
+    const uri = CONFIG.hostIcons?.[id];
+    if (uri) return '<span class="ic"><img src="' + uri + '" alt="" draggable="false"></span>';
+    return '<span class="ic">' + (ICONS[id] || ICONS.host) + "</span>";
   }
 
   function formatTime(iso) {
@@ -463,16 +477,45 @@ function mountSidebar(CONFIG, initialState) {
   }
 
   function renderHostChips(p, hosts, interactive) {
-    return '<div class="lib-agents">' + hosts.map((h) => {
+    if (!interactive) {
+      const installedHosts = hosts.filter((h) => p.hosts?.[h.id]?.installed);
+      if (!installedHosts.length) return "";
+      return '<div class="lib-have">' + installedHosts.map((h) => {
+        const entry = p.hosts[h.id];
+        const label = shortHostName(h);
+        const outdated = (p.outdatedHosts || []).includes(h.id) || (p.drift && entry.version !== p.uniqueVersions?.[p.uniqueVersions.length - 1]);
+        const tip = T.hostTipFound(label, entry.version || "?", T.skills(entry.skillsCount || 0), T.mcp(entry.mcpCount || 0));
+        return '<span class="lib-have-item' + (outdated ? " warn" : "") + '" title="' + esc(tip) + '">'
+          + hostIcon(h.id) + "</span>";
+      }).join("") + "</div>";
+    }
+
+    const availableHosts = hosts.filter((h) => h.available);
+    const allInstalled = availableHosts.length > 0 && availableHosts.every((h) => p.hosts?.[h.id]?.installed);
+    const anyOutdated = availableHosts.some((h) => {
+      const entry = p.hosts?.[h.id];
+      return entry?.installed && ((p.outdatedHosts || []).includes(h.id) || (p.drift && !p.latestVersion));
+    });
+    const allOn = allInstalled && !anyOutdated;
+    const allChipHtml = availableHosts.length >= 2 && p.tracked
+      ? '<button type="button" class="lib-ag all host-all-btn' + (allOn ? " on" : "") + '"'
+        + ' title="' + esc(allOn ? T.allTipRemove(availableHosts.length) : T.allTipAdd(availableHosts.length)) + '"'
+        + ' aria-pressed="' + (allOn ? "true" : "false") + '"'
+        + (p.busy ? " disabled" : "") + ">" + esc(T.allLabel) + "</button>"
+      : "";
+
+    const chips = hosts.map((h, i) => {
       const entry = p.hosts?.[h.id];
       const installed = Boolean(entry?.installed);
       const outdated = installed && ((p.outdatedHosts || []).includes(h.id) || (p.drift && !p.latestVersion));
+      const disabledOnHost = installed && entry.enabled === false;
       const cls = [
         "lib-ag",
         installed ? "on" : "",
         outdated ? "warn" : "",
-        installed && entry.enabled === false ? "disabled-host" : "",
+        disabledOnHost ? "via" : "",
         !h.available ? "blocked" : "",
+        "host-chip-btn",
       ].filter(Boolean).join(" ");
       const label = shortHostName(h);
       const tip = !h.available
@@ -481,18 +524,37 @@ function mountSidebar(CONFIG, initialState) {
           ? T.hostTipInstall(label)
           : outdated
             ? T.hostTipUpgrade(label, entry.version || "?", p.latestVersion || "")
-            : T.hostTipActive(label, entry.version || "?", T.skills(entry.skillsCount || 0), T.mcp(entry.mcpCount || 0));
-      const verSpan = installed && entry.version && (p.drift || outdated)
-        ? '<span class="ag-v">v' + esc(entry.version) + "</span>" : "";
-      if (!interactive) {
-        return '<span class="' + cls + '" title="' + esc(tip) + '">' + hostIcon(h.id)
-          + "<span>" + esc(label) + "</span>" + verSpan + "</span>";
-      }
+            : disabledOnHost
+              ? T.hostTipDisabled(label, entry.version || "?")
+              : T.hostTipActive(label, entry.version || "?", T.skills(entry.skillsCount || 0), T.mcp(entry.mcpCount || 0));
       const disabled = (!h.available || p.busy || (!p.tracked && !installed)) ? " disabled" : "";
-      return '<button class="' + cls + ' host-chip-btn" data-host="' + esc(h.id) + '" title="' + esc(tip) + '"'
+      const k = hosts.length - 1 - i;
+      return '<button type="button" class="' + cls + '" data-host="' + esc(h.id) + '" style="--k:' + k + '"'
+        + ' title="' + esc(tip) + '" aria-label="' + esc(tip) + '"'
         + ' aria-pressed="' + (installed ? "true" : "false") + '"' + disabled + ">"
-        + hostIcon(h.id) + "<span>" + esc(label) + "</span>" + verSpan + "</button>";
-    }).join("") + "</div>";
+        + hostIcon(h.id) + "</button>";
+    }).join("");
+
+    return '<div class="lib-agents">' + allChipHtml + chips + "</div>";
+  }
+
+  // Magpie holdHand: fan overlapping agent chips apart on hover/focus, restack on row leave.
+  function bindFanHands(container) {
+    if (!container?.querySelectorAll) return;
+    for (const box of container.querySelectorAll(".lib-row > .lib-agents")) {
+      const row = box.parentElement;
+      if (!row) continue;
+      let inside = false;
+      const update = () => {
+        const focus = document.activeElement;
+        const active = inside || (focus && focus.parentElement === box);
+        box.classList.toggle("fanned", Boolean(active));
+      };
+      box.addEventListener("mouseenter", () => { inside = true; update(); });
+      row.addEventListener("mouseleave", () => { inside = false; update(); });
+      box.addEventListener("focusin", update);
+      box.addEventListener("focusout", () => queueMicrotask(update));
+    }
   }
 
   function renderPluginRow(p, hosts) {
@@ -588,12 +650,13 @@ function mountSidebar(CONFIG, initialState) {
       + (unmanaged.length + builtins.length ? '<span class="cnt">' + (unmanaged.length + builtins.length) + "</span>" : "");
     $("tabBtnSettings").innerHTML = ICONS.settings + "<span>" + esc(T.tabSettings) + "</span>";
 
-    // Top-right compact host pills
+    // Top-right compact host pills with real brand icons
     $("headHosts").innerHTML = hosts.map((h) => {
       const dot = !h.available ? "" : h.error ? "warn" : "ok";
       const txt = !h.available ? T.missing : h.error ? T.scanFailed : String(h.installedCount);
-      return '<span class="host-pill"><span class="dot ' + dot + '"></span><b>' + esc(shortHostName(h))
-        + "</b><span>" + esc(txt) + "</span></span>";
+      return '<span class="host-pill' + (!h.available ? " off" : "") + '">' + hostIcon(h.id)
+        + "<b>" + esc(shortHostName(h)) + "</b>"
+        + '<span class="dot ' + dot + '"></span><span>' + esc(txt) + "</span></span>";
     }).join("");
 
     // Checking / busy poll timer
@@ -648,6 +711,7 @@ function mountSidebar(CONFIG, initialState) {
       : tracked.length === 0 && unmanaged.length === 0
         ? '<div class="lib-empty"><b>' + esc(T.emptyTitle) + "</b><p>" + esc(T.emptySub) + "</p></div>"
         : "";
+    bindFanHands($("pluginList"));
 
     // When library has 0 tracked plugins, surface unmanaged plugins immediately inline so first open is never empty!
     const inlineWrap = $("inlineFoundWrap");
@@ -1113,9 +1177,9 @@ function mountSidebar(CONFIG, initialState) {
 
   async function runPluginAction(button, fn, okMsg) {
     const label = button.textContent;
-    const isIcon = button.classList?.contains?.("lib-icon");
+    const keepHtml = button.classList?.contains?.("lib-icon") || button.classList?.contains?.("lib-ag");
     button.disabled = true;
-    if (isIcon) button.classList.add("busy");
+    if (keepHtml) button.classList.add("busy");
     else button.textContent = T.busy;
     try {
       const result = await fn();
@@ -1124,7 +1188,7 @@ function mountSidebar(CONFIG, initialState) {
     } catch (err) {
       showToast(err.message, "err");
     } finally {
-      if (isIcon) button.classList.remove("busy");
+      if (keepHtml) button.classList.remove("busy");
       else button.textContent = label;
       button.disabled = false;
       if (!expired) await forceRefreshAfterWrite();
@@ -1153,6 +1217,41 @@ function mountSidebar(CONFIG, initialState) {
         "api/plugins/" + encodeURIComponent(plugin.name) + "/upgrade",
         { method: "POST", body: {} },
       ), T.upgradedHint);
+      return;
+    }
+
+    const allBtn = event.target.closest("button.host-all-btn");
+    if (allBtn && !allBtn.disabled) {
+      event.stopPropagation();
+      const avail = (currentState?.hosts || []).filter((h) => h.available);
+      const allInstalled = avail.every((h) => plugin.hosts?.[h.id]?.installed);
+      const anyOutdated = avail.some((h) => {
+        const e = plugin.hosts?.[h.id];
+        return e?.installed && ((plugin.outdatedHosts || []).includes(h.id) || (plugin.drift && !plugin.latestVersion));
+      });
+      if (!allInstalled || anyOutdated) {
+        const targets = avail.filter((h) => {
+          const e = plugin.hosts?.[h.id];
+          return !e?.installed || (plugin.outdatedHosts || []).includes(h.id) || (plugin.drift && !plugin.latestVersion);
+        }).map((h) => h.id);
+        await runPluginAction(allBtn, () => api(
+          "api/plugins/" + encodeURIComponent(plugin.name) + (allInstalled ? "/upgrade" : "/install"),
+          { method: "POST", body: { hosts: targets } },
+        ), T.upgradedHint);
+      } else {
+        if (!await confirmAction(T.uninstall, T.confirmUninstallAll(plugin.name, avail.length))) return;
+        await runPluginAction(allBtn, async () => {
+          let ok = true;
+          for (const h of avail) {
+            try {
+              await api("api/plugins/" + encodeURIComponent(plugin.name) + "/uninstall", {
+                method: "POST", body: { host: h.id },
+              });
+            } catch { ok = false; }
+          }
+          return { ok };
+        }, T.removed);
+      }
       return;
     }
 
